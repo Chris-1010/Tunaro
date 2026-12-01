@@ -105,7 +105,9 @@
     <string name="home_play_earliest">Play from Earliest Listened To</string>
     <!-- Accessibility descriptions -->
     <string name="cd_play_pause">Play or pause</string>
-    <string name="cd_device_warning">Playback is on another device</string>
+    <string name="cd_device_warning">Queue paused: playing on another device. Tap for details</string>
+    <string name="queue_dormant_message">Playing on %1$s: queue paused until a selected device plays</string>
+    <string name="queue_dormant_unknown_device">another device</string>
     <string name="cd_in_library">Added to library</string>
     <string name="cd_has_notes">Has notes</string>
     <string name="cd_has_snippets">Has snippets</string>

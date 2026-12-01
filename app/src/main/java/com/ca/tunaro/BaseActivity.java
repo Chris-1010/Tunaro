@@ -262,6 +262,9 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselViewport = findViewById(R.id.playback_carousel_viewport);
         playPauseButton = findViewById(R.id.playback_play_pause);
         deviceWarningIcon = findViewById(R.id.playback_device_warning);
+        if (deviceWarningIcon != null) {
+            deviceWarningIcon.setOnClickListener(v -> showQueueDormantMessage());
+        }
 //        positionText = findViewById(R.id.playback_position);
 //        durationText = findViewById(R.id.playback_duration);
 
@@ -992,6 +995,15 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     @Override
     public void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {
         setDeviceWarningVisible(dormant);
+    }
+
+    // Explains the dormant-queue icon: which device is playing and why the queue waits.
+    private void showQueueDormantMessage() {
+        String device = PlaybackManager.getInstance().getActiveDeviceName();
+        if (device == null || device.trim().isEmpty()) {
+            device = getString(R.string.queue_dormant_unknown_device);
+        }
+        showMessage(getString(R.string.queue_dormant_message, device));
     }
 
     public void setDeviceWarningVisible(boolean visible) {

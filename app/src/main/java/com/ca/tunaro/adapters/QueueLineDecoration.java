@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class QueueLineDecoration extends RecyclerView.ItemDecoration {
+    private static final int LINE_ALPHA = 0x66000000;
     private final Paint paint;
     private final Song_RecyclerViewAdapter adapter;
     private boolean queueMatchesDisplay = false;
@@ -21,7 +22,6 @@ public class QueueLineDecoration extends RecyclerView.ItemDecoration {
     public QueueLineDecoration(Song_RecyclerViewAdapter adapter) {
         this.adapter = adapter;
         paint = new Paint();
-        paint.setColor(0x6632CD32);
         paint.setStrokeWidth(4f);
         paint.setAntiAlias(true);
     }
@@ -39,6 +39,9 @@ public class QueueLineDecoration extends RecyclerView.ItemDecoration {
 
         if (!queueMatchesDisplay || queue.isEmpty() || queueIndex < 0 || currentSong == null) return;
         if (indexInQueueByUri(queue, currentSong) != queueIndex) return;
+
+        // Same hue as the queued edges (green, or grey while dormant) at 40% alpha.
+        paint.setColor((adapter.getQueueEdgeColor() & 0x00FFFFFF) | LINE_ALPHA);
 
         ArrayList<SongModel> songs = adapter.getSongs();
         int centerX = parent.getWidth() / 2;
