@@ -1,59 +1,26 @@
 package com.ca.tunaro.utils;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.util.Log;
 
-import com.ca.tunaro.activites.MainActivity;
 
 import se.michaelthelin.spotify.SpotifyApi;
 import se.michaelthelin.spotify.model_objects.miscellaneous.Device;
 
 public class DeviceChecker {
     private static final String TAG = "DeviceChecker";
-    private static final String PREFS_NAME = "TunaroPrefs";
-    private static final String KEY_DEVICE_CHECK_ENABLED = "device_check_enabled";
-    private static final String KEY_DEVICE_NAME = "device_name";
 
     public interface DeviceCheckCallback {
         void onDeviceCheckResult(boolean isCorrectDevice, String message);
         default void onDeviceWarningStateChanged(boolean showWarning) {}
     }
 
+    // The old single-device check (device_check_enabled / device_name prefs) is retired in
+    // favour of PlaybackDevices. Until the selected-device gating replaces this class, the
+    // check always reports disabled.
     public static void checkPlaybackDevice(Context context, SpotifyApi spotifyApi, DeviceCheckCallback callback) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-
-        if (!prefs.getBoolean(KEY_DEVICE_CHECK_ENABLED, false)) {
-            // Device check is disabled, always return true
-            callback.onDeviceCheckResult(true, "Device check disabled");
-            callback.onDeviceWarningStateChanged(false);
-            return;
-        }
-
-        String expectedDeviceName = prefs.getString(KEY_DEVICE_NAME, "").trim();
-        if (expectedDeviceName.isEmpty()) {
-            callback.onDeviceCheckResult(false, "No device name configured");
-            callback.onDeviceWarningStateChanged(false);
-            return;
-        }
-
-        if (spotifyApi == null) {
-            callback.onDeviceCheckResult(false, "Spotify API not available");
-            callback.onDeviceWarningStateChanged(false);
-            return;
-        }
-
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity != null) {
-            mainActivity.refreshAccessToken()
-                    .exceptionally(e -> {
-                        Log.w(TAG, "Token refresh failed before device check, proceeding with existing token");
-                        return null;
-                    })
-                    .thenRun(() -> doDeviceCheck(spotifyApi, expectedDeviceName, callback));
-        } else {
-            doDeviceCheck(spotifyApi, expectedDeviceName, callback);
-        }
+        callback.onDeviceCheckResult(true, "Device check disabled");
+        callback.onDeviceWarningStateChanged(false);
     }
 
     private static void doDeviceCheck(SpotifyApi spotifyApi, String expectedDeviceName, DeviceCheckCallback callback) {
@@ -102,7 +69,6 @@ public class DeviceChecker {
     }
 
     public static boolean isDeviceCheckEnabled(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        return prefs.getBoolean(KEY_DEVICE_CHECK_ENABLED, false);
+        return false;
     }
 }

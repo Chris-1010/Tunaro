@@ -141,23 +141,33 @@ public final class PlaybackDevices {
 
     /**
      * The one-time "Which one is this phone?" picker. The answer is saved and then passed
-     * to {@code onPicked}; cancelling calls nothing.
+     * to {@code onPicked}; dismissing without a choice calls {@code onCancelled}.
      */
     public static void showThisPhonePicker(@NonNull Activity activity, @NonNull List<DeviceRef> candidates,
-                                           @NonNull Consumer<DeviceRef> onPicked) {
-        if (activity.isFinishing() || activity.isDestroyed() || candidates.isEmpty()) return;
+                                           @NonNull Consumer<DeviceRef> onPicked,
+                                           @Nullable Runnable onCancelled) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (candidates.isEmpty()) {
+            if (onCancelled != null) onCancelled.run();
+            return;
+        }
         String[] labels = new String[candidates.size()];
         for (int i = 0; i < candidates.size(); i++) {
             labels[i] = candidates.get(i).name;
         }
+        boolean[] picked = {false};
         new AlertDialog.Builder(activity)
                 .setTitle("Which one is this phone?")
                 .setItems(labels, (dialog, which) -> {
-                    DeviceRef picked = candidates.get(which);
-                    setThisPhone(activity, picked);
-                    onPicked.accept(picked);
+                    picked[0] = true;
+                    DeviceRef choice = candidates.get(which);
+                    setThisPhone(activity, choice);
+                    onPicked.accept(choice);
                 })
                 .setNegativeButton("Cancel", null)
+                .setOnDismissListener(dialog -> {
+                    if (!picked[0] && onCancelled != null) onCancelled.run();
+                })
                 .show();
     }
 

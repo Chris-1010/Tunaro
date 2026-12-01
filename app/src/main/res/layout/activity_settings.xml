@@ -294,17 +294,40 @@
 
             <!--#endregion-->
 
-            <!--#region Device Check Section -->
+            <!--#region Playback Devices Section -->
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_xl"
-                android:layout_marginBottom="@dimen/space_md"
-                android:text="Playback Device"
+                android:layout_marginBottom="@dimen/space_sm"
+                android:text="Playback Devices"
                 android:textColor="@color/text_primary"
                 android:textSize="@dimen/text_title"
                 android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/space_md"
+                android:text="The Tunaro queue runs while one of your devices is playing. This phone is always included."
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body_small" />
+
+            <Button
+                android:id="@+id/choose_devices_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/space_sm"
+                android:text="Choose your devices"
+                android:textSize="@dimen/text_body" />
+
+            <LinearLayout
+                android:id="@+id/selected_devices_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/space_lg"
+                android:orientation="vertical" />
 
             <Button
                 android:id="@+id/choose_device_button"
@@ -313,68 +336,6 @@
                 android:layout_marginBottom="@dimen/space_lg"
                 android:text="Choose Playback Device"
                 android:textSize="@dimen/text_body" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/space_md"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Check playback device"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/text_body" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/device_check_switch"
-                    android:layout_width="50dp"
-                    android:layout_height="50dp" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/device_name_label"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/space_sm"
-                android:text="Your device name:"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/text_body_small"
-                android:visibility="gone" />
-
-            <EditText
-                android:id="@+id/device_name_input"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/space_md"
-                style="@style/Widget.Tunaro.Input"
-                android:hint="Enter your device name (e.g., iPhone, PC)"
-                android:imeOptions="actionDone"
-                android:inputType="text"
-                android:padding="12dp"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/discover_devices_button"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/space_md"
-                android:text="Discover Available Devices"
-                android:textSize="@dimen/text_body_small"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/available_devices_text"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/space_lg"
-                android:fontFamily="monospace"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/text_caption"
-                android:visibility="gone" />
 
             <!--#endregion-->
 
