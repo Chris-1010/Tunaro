@@ -204,6 +204,82 @@ public final class DeviceSelection {
         return indexOfMatch(selected, live) >= 0;
     }
 
+    // region Queue gating
+
+    /** How the currently active Spotify Connect device relates to the selected set. */
+    public enum ActiveState {
+        /** No device is active (nothing is playing anywhere). */
+        NONE,
+        /** A selected device (this phone or a stored one) is active. */
+        SELECTED,
+        /** A device outside the selected set is active. */
+        NOT_SELECTED,
+        /** Could be this phone, but this phone is not yet identified (picker pending). */
+        UNKNOWN
+    }
+
+    /** What "play from Tunaro" should do before starting playback. */
+    public enum PlayRoute {
+        /** Play straight away on whatever device is active. */
+        PLAY_HERE,
+        /** Transfer playback to this phone first, then play. */
+        TRANSFER,
+        /** Ask which device is this phone, then play or transfer. */
+        PICK_THIS_PHONE,
+        /** This phone cannot be found among the online devices: give up. */
+        FAIL
+    }
+
+    /**
+     * Classifies the active device. {@code phone} is the result of {@link #resolveThisPhone};
+     * when it is not RESOLVED, {@code savedThisPhone} (possibly null) stands in for this phone.
+     * An unidentified phone that is one of the picker's candidates is UNKNOWN rather than
+     * NOT_SELECTED, since it may well be this phone.
+     */
+    public static ActiveState classifyActive(DeviceRef active, List<DeviceRef> selected,
+                                             ThisPhone phone, DeviceRef savedThisPhone) {
+        if (active == null) return ActiveState.NONE;
+        DeviceRef thisPhone = phone != null && phone.kind == ThisPhone.Kind.RESOLVED
+                ? phone.device : savedThisPhone;
+        if (isSelected(active, selected, thisPhone)) return ActiveState.SELECTED;
+        if (phone != null && phone.kind == ThisPhone.Kind.NEEDS_PICKER
+                && indexOfMatch(phone.candidates, active) >= 0) {
+            return ActiveState.UNKNOWN;
+        }
+        return ActiveState.NOT_SELECTED;
+    }
+
+    /**
+     * Whether the Tunaro queue is dormant for a check outcome. {@code state} is null when the
+     * check failed. Failed or UNKNOWN checks keep the last known answer ({@code lastKnown},
+     * null if none), falling back to active.
+     */
+    public static boolean isDormant(ActiveState state, Boolean lastKnown) {
+        if (state == ActiveState.NOT_SELECTED) return true;
+        if (state == ActiveState.SELECTED || state == ActiveState.NONE) return false;
+        return lastKnown != null && lastKnown;
+    }
+
+    /** The route for "play from Tunaro" given the active device and this phone's resolution. */
+    public static PlayRoute playRoute(ActiveState state, ThisPhone phone) {
+        if (state == null || state == ActiveState.NONE || state == ActiveState.SELECTED) {
+            return PlayRoute.PLAY_HERE;
+        }
+        if (state == ActiveState.UNKNOWN) return PlayRoute.PICK_THIS_PHONE;
+        if (phone == null) return PlayRoute.FAIL;
+        switch (phone.kind) {
+            case RESOLVED:
+                return phone.device != null && phone.device.id != null && !phone.device.id.isEmpty()
+                        ? PlayRoute.TRANSFER : PlayRoute.FAIL;
+            case NEEDS_PICKER:
+                return PlayRoute.PICK_THIS_PHONE;
+            default:
+                return PlayRoute.FAIL;
+        }
+    }
+
+    // endregion
+
     public static String toJson(List<DeviceRef> devices) {
         return GSON.toJson(devices != null ? devices : Collections.<DeviceRef>emptyList(), LIST_TYPE);
     }

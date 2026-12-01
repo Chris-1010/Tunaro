@@ -209,5 +209,35 @@ public final class PlaybackDevices {
         }
     }
 
+    /**
+     * Classifies {@code active} against the selected set, resolving this phone from
+     * {@code online} (saving its identity when certain) and refreshing stored ids on
+     * name-only matches. Returns this phone's resolution alongside.
+     */
+    @NonNull
+    public static Classification classifyActive(Context context, @Nullable Device active,
+                                                @Nullable Device[] online) {
+        List<DeviceRef> onlineRefs = toRefs(online);
+        synchronized (LOCK) {
+            ThisPhone phone = resolveThisPhone(context, onlineRefs);
+            List<DeviceRef> selected = getSelected(context);
+            if (DeviceSelection.refreshIds(selected, onlineRefs)) setSelected(context, selected);
+            DeviceSelection.ActiveState state = DeviceSelection.classifyActive(
+                    toRef(active), selected, phone, getThisPhone(context));
+            return new Classification(state, phone);
+        }
+    }
+
+    /** Result of {@link #classifyActive}. */
+    public static final class Classification {
+        @NonNull public final DeviceSelection.ActiveState state;
+        @NonNull public final ThisPhone thisPhone;
+
+        Classification(@NonNull DeviceSelection.ActiveState state, @NonNull ThisPhone thisPhone) {
+            this.state = state;
+            this.thisPhone = thisPhone;
+        }
+    }
+
     // endregion
 }

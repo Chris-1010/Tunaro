@@ -7,7 +7,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.ca.tunaro.R;
 import com.ca.tunaro.activites.MainActivity;
-import com.google.gson.JsonArray;
+import com.ca.tunaro.managers.PlaybackManager;
 
 import se.michaelthelin.spotify.model_objects.miscellaneous.Device;
 
@@ -18,10 +18,6 @@ import se.michaelthelin.spotify.model_objects.miscellaneous.Device;
  */
 public class DeviceChooser {
     private static final String TAG = "DeviceChooser";
-
-    // Transferring playback occasionally fails on the first attempt; retry a couple of times before giving up.
-    private static final int MAX_TRANSFER_ATTEMPTS = 3;
-    private static final long RETRY_DELAY_MS = 600;
 
     public static void showDeviceChooser(Activity activity, MainActivity mainActivity) {
         if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
@@ -69,14 +65,14 @@ public class DeviceChooser {
         new AlertDialog.Builder(activity)
                 .setTitle("Choose Playback Device")
                 .setSingleChoiceItems(deviceLabels, activeIndex, (dialog, which) -> {
-                    transferPlayback(activity, mainActivity, devices[which]);
+                    transferPlayback(activity, devices[which]);
                     dialog.dismiss();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private static void transferPlayback(Activity activity, MainActivity mainActivity, Device device) {
+    private static void transferPlayback(Activity activity, Device device) {
         if (device.getIs_active()) {
             UiFeedback.show(activity, "Already playing on " + device.getName());
             return;
@@ -88,32 +84,24 @@ public class DeviceChooser {
             return;
         }
 
-        JsonArray deviceIds = new JsonArray();
-        deviceIds.add(deviceId);
-
-        attemptTransfer(activity, mainActivity, device, deviceIds, 1);
+        attemptTransfer(activity, device, deviceId);
     }
 
-    private static void attemptTransfer(Activity activity, MainActivity mainActivity, Device device,
-                                        JsonArray deviceIds, int attempt) {
-        Log.d(TAG, "API: transferUsersPlayback -> " + device.getName() + " (attempt " + attempt + "/" + MAX_TRANSFER_ATTEMPTS + ")");
-        mainActivity.executeWithTokenRefresh(
-                () -> mainActivity.getSpotifyApi().transferUsersPlayback(deviceIds).play(true).build())
-                .thenRun(() -> runIfAlive(activity, () ->
-                        UiFeedback.show(activity, "Playing on " + device.getName())))
-                .exceptionally(throwable -> {
-                    Log.w(TAG, "Transfer attempt " + attempt + " failed: " + throwable.getMessage());
-                    if (attempt < MAX_TRANSFER_ATTEMPTS) {
-                        runIfAlive(activity, () -> new android.os.Handler(android.os.Looper.getMainLooper())
-                                .postDelayed(() -> attemptTransfer(activity, mainActivity, device, deviceIds, attempt + 1),
-                                        RETRY_DELAY_MS));
-                    } else {
-                        Log.e(TAG, "Transfer failed", throwable);
-                        runIfAlive(activity, () -> UiFeedback.show(activity,
-                                "Couldn't switch to " + device.getName(), R.string.retry,
-                                () -> attemptTransfer(activity, mainActivity, device, deviceIds, 1)));
-                    }
-                    return null;
-                });
+    private static void attemptTransfer(Activity activity, Device device, String deviceId) {
+        DeviceChecker.transferPlayback(deviceId, true, new DeviceChecker.TransferCallback() {
+            @Override
+            public void onTransferred() {
+                PlaybackManager.getInstance().refreshDeviceState();
+                runIfAlive(activity, () -> UiFeedback.show(activity, "Playing on " + device.getName()));
+            }
+
+            @Override
+            public void onFailed(Throwable error) {
+                Log.e(TAG, "Transfer failed", error);
+                runIfAlive(activity, () -> UiFeedback.show(activity,
+                        "Couldn't switch to " + device.getName(), R.string.retry,
+                        () -> attemptTransfer(activity, device, deviceId)));
+            }
+        });
     }
 }

@@ -7,15 +7,15 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
-import com.ca.tunaro.BaseActivity;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongSnippet;
 import com.ca.tunaro.services.PlaybackService;
 import com.ca.tunaro.utils.DeviceChecker;
+import com.ca.tunaro.utils.DeviceSelection;
 import com.ca.tunaro.utils.SongCache;
 import com.ca.tunaro.utils.UiFeedback;
 import com.spotify.android.appremote.api.ConnectionParams;
@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public class PlaybackManager {
     private static final String TAG = "PlaybackManager";
@@ -88,7 +89,6 @@ public class PlaybackManager {
     private final long LISTEN_THRESHOLD_MS = 10000; // fallback when duration unknown
     private String currentListenTrackId = null;
     private boolean hasRecordedListen = false;
-    private boolean isDeviceWarningActive = false;
     private final Handler listenHandler = new Handler(Looper.getMainLooper());
     private Runnable listenRunnable;
 
@@ -111,9 +111,27 @@ public class PlaybackManager {
     // The delayed end-of-song advance, held so a manual transition or disconnect can drop it
     // instead of letting it fire a second skip.
     private final Runnable autoAdvanceRunnable = this::next;
+    // Bumped whenever a pending advance is cancelled, so an in-flight pre-advance device
+    // check can tell its advance was dropped while it waited for the Web API.
+    private int advanceGeneration = 0;
+    // URI of the track whose end-of-song intercept was skipped because a non-selected
+    // device was playing; stops the end check re-querying the device for the same song.
+    private String dormantEndUri = null;
     // Timestamp of last advance — suppress end-of-song check for 3s after an advance
     // to avoid Spotify returning stale position data for the newly-started track.
     private long lastAdvanceTimeMs = 0;
+
+    //#region Selected-device gating (docs/plans/playback-devices.md §3-4)
+    // While a non-selected Spotify Connect device is the active one, the queue is dormant:
+    // nothing is popped, end-of-song is not intercepted and Play History is not appended.
+    // Starts active; a failed or inconclusive check keeps the last known answer.
+    private static final long DEVICE_UI_CHECK_INTERVAL_MS = 5000;
+    private static final long PRE_ADVANCE_CHECK_TIMEOUT_MS = 2500;
+    private boolean queueDormant = false;
+    private Boolean lastKnownDormant = null;
+    private String activeDeviceName = null;
+    private long lastDeviceCheckMs = -DEVICE_UI_CHECK_INTERVAL_MS;
+    //#endregion
 
     //#region Playback-session lifetime anchor (ADR-0002)
     // PlaybackService is a foreground service that keeps the process alive for the
@@ -178,6 +196,10 @@ public class PlaybackManager {
         // the user must re-complete the consent flow. Default no-op so listeners
         // that don't handle re-auth need no changes.
         default void onAuthorizationRequired() {}
+
+        // Called when the queue turns dormant (a non-selected device is playing) or active
+        // again, and when the active device changes while dormant. Also sent on addListener.
+        default void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {}
     }
 
     private PlaybackManager() {
@@ -357,7 +379,8 @@ public class PlaybackManager {
             if (currentSong == null || !remoteTrack.uri.equals(currentSong.getUri())) {
                 currentSong = createSongModelFromRemoteTrack(remoteTrack, remoteTrack.uri, artistNames);
                 trackChanged = true;
-                checkPlaybackDevice();
+                dormantEndUri = null;
+                checkDevice(null);
                 if (applicationContext != null) {
                     final SongModel songToStore = currentSong;
                     final DatabaseHelper db = DatabaseHelper.getInstance(applicationContext);
@@ -404,6 +427,12 @@ public class PlaybackManager {
 
             // Always notify position change when getting player state
             notifyPlaybackPositionChanged();
+
+            // Keep the dormant flag fresh between track changes (e.g. a device switch
+            // mid-song), throttled so frequent state events don't flood the Web API.
+            if (!trackChanged) {
+                maybeCheckDevice();
+            }
 
             // Update position tracking state when play state changes
             if (isPlaying && !isTrackingPosition) {
@@ -482,7 +511,6 @@ public class PlaybackManager {
                         isPlaying = true;
                         queueAdvancePending = false;
                         notifyPlaybackStateChanged();
-                        checkPlaybackDevice();
                         Log.i(TAG, "Now playing: " + song.getName() + " by " + String.join(", ", song.getArtist()));
                     })
                     .setErrorCallback(throwable -> {
@@ -566,7 +594,7 @@ public class PlaybackManager {
 
     public void togglePlayPause() {
         if (spotifyAppRemote != null && isConnected) {
-            checkPlaybackDevice();
+            maybeCheckDevice();
             if (isPlaying) {
                 spotifyAppRemote.getPlayerApi().pause()
                         .setResultCallback(empty -> {
@@ -592,27 +620,69 @@ public class PlaybackManager {
         }
     }
 
-    private void checkPlaybackDevice() {
-        if (applicationContext != null) {
-            MainActivity mainActivity = MainActivity.getInstance();
-            if (mainActivity != null && mainActivity.getSpotifyApi() != null) {
-                DeviceChecker.checkPlaybackDevice(applicationContext, mainActivity.getSpotifyApi(),
-                        new DeviceChecker.DeviceCheckCallback() {
-                            @Override
-                            public void onDeviceCheckResult(boolean isCorrectDevice, String message) {
-                                if (!isCorrectDevice && PlaybackManager.instance.isPlaying() && DeviceChecker.isDeviceCheckEnabled(applicationContext)) {
-                                    showMessage(message);
-                                }
-                            }
+    //#region Selected-device detection
 
-                            @Override
-                            public void onDeviceWarningStateChanged(boolean showWarning) {
-                                setDeviceWarningState(showWarning);
-                            }
-                        });
-            }
+    /** True while a non-selected device is playing and the Tunaro queue is on hold. */
+    public boolean isQueueDormant() {
+        return queueDormant;
+    }
+
+    /** Name of the active Spotify Connect device from the last check, or null if unknown. */
+    @Nullable
+    public String getActiveDeviceName() {
+        return activeDeviceName;
+    }
+
+    /** Re-checks the active device now (e.g. at launch or after a manual transfer). */
+    public void refreshDeviceState() {
+        mainHandler.post(() -> checkDevice(null));
+    }
+
+    // Throttled check driven by player-state events.
+    private void maybeCheckDevice() {
+        if (SystemClock.elapsedRealtime() - lastDeviceCheckMs >= DEVICE_UI_CHECK_INTERVAL_MS) {
+            checkDevice(null);
         }
     }
+
+    // Query the active device and update the dormant flag. {@code onDone} (main thread)
+    // receives the resulting dormancy; a failed check falls back to the last known state,
+    // else active.
+    private void checkDevice(@Nullable Consumer<Boolean> onDone) {
+        lastDeviceCheckMs = SystemClock.elapsedRealtime();
+        if (applicationContext == null) {
+            if (onDone != null) onDone.accept(queueDormant);
+            return;
+        }
+        DeviceChecker.check(applicationContext, result -> {
+            applyDeviceResult(result);
+            if (onDone != null) onDone.accept(queueDormant);
+        });
+    }
+
+    private void applyDeviceResult(@Nullable DeviceChecker.Result result) {
+        DeviceSelection.ActiveState state = result != null ? result.state : null;
+        boolean dormant = DeviceSelection.isDormant(state, lastKnownDormant);
+        if (state != null && state != DeviceSelection.ActiveState.UNKNOWN) {
+            lastKnownDormant = dormant;
+        }
+        setQueueDormant(dormant, result != null ? result.activeName() : activeDeviceName);
+    }
+
+    private void setQueueDormant(boolean dormant, @Nullable String deviceName) {
+        boolean changed = dormant != queueDormant
+                || (dormant && deviceName != null && !deviceName.equals(activeDeviceName));
+        queueDormant = dormant;
+        activeDeviceName = deviceName;
+        if (!dormant) dormantEndUri = null;
+        if (!changed) return;
+        Log.i(TAG, "Queue " + (dormant ? "dormant (playing on " + deviceName + ")" : "active"));
+        for (PlaybackListener listener : listeners) {
+            listener.onQueueDormancyChanged(dormant, deviceName);
+        }
+    }
+
+    //#endregion
 
     // Advance forward over Play History. Manual swipe-next and natural
     // end-of-song share this one operation (ADR-0001): behind the Live Edge it
@@ -737,10 +807,7 @@ public class PlaybackManager {
                     listener.onPlaybackPositionChanged(getCurrentPositionMs(), durationMs);
                 }
 
-                // Sync device warning state for new activities
-                if (listener instanceof BaseActivity) {
-                    ((BaseActivity) listener).setDeviceWarningVisible(isDeviceWarningActive);
-                }
+                listener.onQueueDormancyChanged(queueDormant, activeDeviceName);
             }
         }
     }
@@ -816,7 +883,7 @@ public class PlaybackManager {
     }
 
     private void recordListen() {
-        if (applicationContext != null && !isDeviceWarningActive && currentSong != null) {
+        if (applicationContext != null && currentSong != null) {
             DatabaseHelper dbHelper = DatabaseHelper.getInstance(applicationContext);
             // Snapshot on the main thread so a track change while the write is
             // queued can't redirect it to the next song.
@@ -1177,6 +1244,7 @@ public class PlaybackManager {
     private void cancelPendingAdvance() {
         positionHandler.removeCallbacks(autoAdvanceRunnable);
         queueAdvancePending = false;
+        advanceGeneration++;
     }
 
     // End-of-song auto-advance: within END_LEAD_MS of the end, wait briefly so the
@@ -1191,22 +1259,58 @@ public class PlaybackManager {
                     if (!applyPositionReading(playerState)) return;
                     boolean shouldIntercept = model.hasNextSong()
                             || currentBoundaryMode() == PlaybackModel.BoundaryMode.STOP;
-                    boolean eligible = shouldIntercept && !isSnippetMode && !queueAdvancePending;
+                    String uri = currentSong != null ? currentSong.getUri() : null;
+                    boolean suppressed = uri != null && uri.equals(dormantEndUri);
+                    boolean eligible = shouldIntercept && !isSnippetMode && !queueAdvancePending
+                            && !suppressed;
                     long sinceAdvance = System.currentTimeMillis() - lastAdvanceTimeMs;
                     long remaining = durationMs - currentPositionMs;
                     long decision = PlaybackClock.decideEndOfSong(remaining,
                             !playerState.isPaused, durationMs, eligible, sinceAdvance);
                     positionHandler.removeCallbacks(endOfSongCheckRunnable);
                     if (decision == PlaybackClock.END_ADVANCE) {
-                        Log.d(TAG, "checkEndOfSong: Caught end of song at " + remaining + "ms remaining. Queueing advance.");
+                        Log.d(TAG, "checkEndOfSong: Caught end of song at " + remaining + "ms remaining. Checking device before advancing.");
                         queueAdvancePending = true;
                         positionHandler.removeCallbacks(autoAdvanceRunnable);
-                        positionHandler.postDelayed(autoAdvanceRunnable,
-                                PlaybackClock.ADVANCE_DELAY_MS);
+                        confirmDeviceThenAdvance(uri);
                     } else if (decision > 0) {
                         positionHandler.postDelayed(endOfSongCheckRunnable, decision);
                     }
                 });
+    }
+
+    // Authoritative pre-advance check: the queue only pops (or Stop mode only pauses) when a
+    // selected device is playing. The advance still lands ADVANCE_DELAY_MS after the end
+    // was caught, less however long the check took. A manual transition or disconnect in
+    // the meantime bumps advanceGeneration and drops this advance.
+    private void confirmDeviceThenAdvance(@Nullable String uri) {
+        final int generation = advanceGeneration;
+        final long startedAt = SystemClock.elapsedRealtime();
+        final boolean[] decided = {false};
+        Consumer<Boolean> decide = dormant -> {
+            if (decided[0]) return;
+            decided[0] = true;
+            if (generation != advanceGeneration || !queueAdvancePending) return;
+            if (dormant) {
+                Log.i(TAG, "checkEndOfSong: non-selected device playing, leaving the end to Spotify");
+                queueAdvancePending = false;
+                dormantEndUri = uri;
+                return;
+            }
+            long waited = SystemClock.elapsedRealtime() - startedAt;
+            positionHandler.removeCallbacks(autoAdvanceRunnable);
+            positionHandler.postDelayed(autoAdvanceRunnable,
+                    Math.max(0, PlaybackClock.ADVANCE_DELAY_MS - waited));
+        };
+        // A check that hangs must not leave queueAdvancePending stuck: after the timeout,
+        // decide on the last known state (else active), as for a failed check.
+        positionHandler.postDelayed(() -> {
+            if (!decided[0]) {
+                Log.w(TAG, "checkEndOfSong: device check timed out, using last known state");
+                decide.accept(DeviceSelection.isDormant(null, lastKnownDormant));
+            }
+        }, PRE_ADVANCE_CHECK_TIMEOUT_MS);
+        checkDevice(decide);
     }
 
     public void seekTo(long positionMs) {
@@ -1312,10 +1416,6 @@ public class PlaybackManager {
         return spotifyAppRemote;
     }
 
-    public boolean isDeviceWarningActive() {
-        return isDeviceWarningActive;
-    }
-
     //#endregion
 
     //#region Setters
@@ -1324,16 +1424,6 @@ public class PlaybackManager {
         this.isSnippetMode = isSnippetMode;
         if (isSnippetMode) {
             stopListenTracking();
-        }
-    }
-
-    public void setDeviceWarningState(boolean showWarning) {
-        this.isDeviceWarningActive = showWarning;
-        // Notify all listeners immediately
-        for (PlaybackListener listener : listeners) {
-            if (listener instanceof BaseActivity) {
-                ((BaseActivity) listener).setDeviceWarningVisible(showWarning);
-            }
         }
     }
 

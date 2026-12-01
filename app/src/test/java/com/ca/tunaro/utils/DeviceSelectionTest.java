@@ -196,4 +196,114 @@ public class DeviceSelectionTest {
     }
 
     // endregion
+
+    // region queue gating
+
+    @Test
+    public void classifyActive_noActiveDeviceIsNone() {
+        ThisPhone p = DeviceSelection.resolveThisPhone(Collections.<DeviceRef>emptyList(), null, null);
+        assertEquals(DeviceSelection.ActiveState.NONE,
+                DeviceSelection.classifyActive(null, Collections.<DeviceRef>emptyList(), p, null));
+    }
+
+    @Test
+    public void classifyActive_thisPhoneIsSelected() {
+        DeviceRef me = phone("p1", "Pixel");
+        List<DeviceRef> online = Arrays.asList(me, computer("c1", "TV"));
+        ThisPhone p = DeviceSelection.resolveThisPhone(online, "Pixel", null);
+        assertEquals(DeviceSelection.ActiveState.SELECTED,
+                DeviceSelection.classifyActive(me, Collections.<DeviceRef>emptyList(), p, null));
+    }
+
+    @Test
+    public void classifyActive_storedDeviceIsSelected() {
+        DeviceRef laptop = computer("c1", "Laptop");
+        ThisPhone p = DeviceSelection.resolveThisPhone(Collections.singletonList(laptop), "Pixel", null);
+        assertEquals(DeviceSelection.ActiveState.SELECTED, DeviceSelection.classifyActive(laptop,
+                Collections.singletonList(new DeviceRef("old", "laptop")), p, null));
+    }
+
+    @Test
+    public void classifyActive_otherDeviceIsNotSelected() {
+        DeviceRef me = phone("p1", "Pixel");
+        DeviceRef tv = computer("c1", "TV");
+        ThisPhone p = DeviceSelection.resolveThisPhone(Arrays.asList(me, tv), "Pixel", null);
+        assertEquals(DeviceSelection.ActiveState.NOT_SELECTED,
+                DeviceSelection.classifyActive(tv, Collections.<DeviceRef>emptyList(), p, null));
+    }
+
+    @Test
+    public void classifyActive_unidentifiedPhoneCandidateIsUnknown() {
+        DeviceRef a = phone("p1", "Phone A");
+        DeviceRef b = phone("p2", "Phone B");
+        ThisPhone p = DeviceSelection.resolveThisPhone(Arrays.asList(a, b), null, null);
+        assertEquals(ThisPhone.Kind.NEEDS_PICKER, p.kind);
+        assertEquals(DeviceSelection.ActiveState.UNKNOWN,
+                DeviceSelection.classifyActive(a, Collections.<DeviceRef>emptyList(), p, null));
+    }
+
+    @Test
+    public void classifyActive_nonPhoneWhilePickerPendingIsNotSelected() {
+        DeviceRef a = phone("p1", "Phone A");
+        DeviceRef b = phone("p2", "Phone B");
+        DeviceRef tv = computer("c1", "TV");
+        ThisPhone p = DeviceSelection.resolveThisPhone(Arrays.asList(a, b, tv), null, null);
+        assertEquals(DeviceSelection.ActiveState.NOT_SELECTED,
+                DeviceSelection.classifyActive(tv, Collections.<DeviceRef>emptyList(), p, null));
+    }
+
+    @Test
+    public void isDormant_followsDefiniteStates() {
+        assertTrue(DeviceSelection.isDormant(DeviceSelection.ActiveState.NOT_SELECTED, false));
+        assertFalse(DeviceSelection.isDormant(DeviceSelection.ActiveState.SELECTED, true));
+        assertFalse(DeviceSelection.isDormant(DeviceSelection.ActiveState.NONE, true));
+    }
+
+    @Test
+    public void isDormant_failureOrUnknownKeepsLastKnownElseActive() {
+        assertTrue(DeviceSelection.isDormant(null, true));
+        assertFalse(DeviceSelection.isDormant(null, false));
+        assertFalse(DeviceSelection.isDormant(null, null));
+        assertTrue(DeviceSelection.isDormant(DeviceSelection.ActiveState.UNKNOWN, true));
+        assertFalse(DeviceSelection.isDormant(DeviceSelection.ActiveState.UNKNOWN, null));
+    }
+
+    @Test
+    public void playRoute_selectedOrNothingPlaysHere() {
+        ThisPhone p = DeviceSelection.resolveThisPhone(Collections.<DeviceRef>emptyList(), null, null);
+        assertEquals(DeviceSelection.PlayRoute.PLAY_HERE,
+                DeviceSelection.playRoute(DeviceSelection.ActiveState.SELECTED, p));
+        assertEquals(DeviceSelection.PlayRoute.PLAY_HERE,
+                DeviceSelection.playRoute(DeviceSelection.ActiveState.NONE, p));
+        assertEquals(DeviceSelection.PlayRoute.PLAY_HERE, DeviceSelection.playRoute(null, p));
+    }
+
+    @Test
+    public void playRoute_nonSelectedTransfersToResolvedPhone() {
+        ThisPhone p = DeviceSelection.resolveThisPhone(
+                Collections.singletonList(phone("p1", "Pixel")), "Pixel", null);
+        assertEquals(DeviceSelection.PlayRoute.TRANSFER,
+                DeviceSelection.playRoute(DeviceSelection.ActiveState.NOT_SELECTED, p));
+    }
+
+    @Test
+    public void playRoute_needsPickerAsksFirst() {
+        ThisPhone p = DeviceSelection.resolveThisPhone(
+                Arrays.asList(phone("p1", "A"), phone("p2", "B")), null, null);
+        assertEquals(DeviceSelection.PlayRoute.PICK_THIS_PHONE,
+                DeviceSelection.playRoute(DeviceSelection.ActiveState.NOT_SELECTED, p));
+        assertEquals(DeviceSelection.PlayRoute.PICK_THIS_PHONE,
+                DeviceSelection.playRoute(DeviceSelection.ActiveState.UNKNOWN, p));
+    }
+
+    @Test
+    public void playRoute_unknownPhoneFails() {
+        ThisPhone p = DeviceSelection.resolveThisPhone(
+                Collections.singletonList(computer("c1", "TV")), null, null);
+        assertEquals(ThisPhone.Kind.UNKNOWN, p.kind);
+        assertEquals(DeviceSelection.PlayRoute.FAIL,
+                DeviceSelection.playRoute(DeviceSelection.ActiveState.NOT_SELECTED, p));
+    }
+
+    // endregion
 }

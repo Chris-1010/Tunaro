@@ -989,6 +989,11 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         });
     }
 
+    @Override
+    public void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {
+        setDeviceWarningVisible(dormant);
+    }
+
     public void setDeviceWarningVisible(boolean visible) {
         if (deviceWarningIcon != null) {
             runOnUiThread(() -> deviceWarningIcon.setVisibility(visible ? View.VISIBLE : View.GONE));
