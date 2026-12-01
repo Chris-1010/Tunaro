@@ -109,6 +109,9 @@ public class PlaybackManager {
     // URI of the last track recorded into Play History, so the recorder fires once
     // per real track change regardless of optimistic currentSong updates.
     private String lastRecordedUri = null;
+    // URI of the track Tunaro last asked Spotify to play (after the device gate), so the
+    // recorder can add it to Play History without waiting for a device check.
+    private String tunaroStartedUri = null;
     // Guard: only fire an auto-advance once per song-end
     private boolean queueAdvancePending = false;
     // The delayed end-of-song advance, held so a manual transition or disconnect can drop it
@@ -388,7 +391,6 @@ public class PlaybackManager {
                 currentSong = createSongModelFromRemoteTrack(remoteTrack, remoteTrack.uri, artistNames);
                 trackChanged = true;
                 dormantEndUri = null;
-                checkDevice(null);
                 if (applicationContext != null) {
                     final SongModel songToStore = currentSong;
                     final DatabaseHelper db = DatabaseHelper.getInstance(applicationContext);
@@ -402,11 +404,36 @@ public class PlaybackManager {
             // currentSong set by playSong() can't suppress it. The pending reason
             // distinguishes a fresh play from a navigation replay; it resets to
             // FRESH so the next unsolicited change (e.g. autoplay) records.
+            //
+            // Only plays on a selected device join Play History. A track Tunaro itself
+            // started passed the device gate, so it records at once (navigation relies on
+            // the cursor moving promptly); any other change waits for the device check.
+            boolean deviceChecked = false;
             if (!remoteTrack.uri.equals(lastRecordedUri)) {
-                lastRecordedUri = remoteTrack.uri;
-                PlaybackModel.PlayReason reason = pendingReason;
+                final String uri = remoteTrack.uri;
+                lastRecordedUri = uri;
+                final PlaybackModel.PlayReason reason = pendingReason;
                 pendingReason = PlaybackModel.PlayReason.FRESH;
-                model.onTrackConfirmed(currentSong, reason);
+                final SongModel confirmed = currentSong;
+                boolean fromTunaro = uri.equals(tunaroStartedUri);
+                tunaroStartedUri = null;
+                if (fromTunaro) {
+                    model.onTrackConfirmed(confirmed, reason);
+                } else {
+                    deviceChecked = true;
+                    checkDevice(dormant -> {
+                        if (!uri.equals(lastRecordedUri)) return; // superseded by a newer track
+                        if (dormant) {
+                            Log.d(TAG, "Not adding '" + confirmed.getName() + "' to Play History: non-selected device");
+                        } else {
+                            model.onTrackConfirmed(confirmed, reason);
+                        }
+                    });
+                }
+            }
+            if (trackChanged && !deviceChecked) {
+                checkDevice(null);
+                deviceChecked = true;
             }
 
             // Set duration before listen tracking starts: the listen threshold
@@ -438,7 +465,7 @@ public class PlaybackManager {
 
             // Keep the dormant flag fresh between track changes (e.g. a device switch
             // mid-song), throttled so frequent state events don't flood the Web API.
-            if (!trackChanged) {
+            if (!deviceChecked) {
                 maybeCheckDevice();
             }
 
@@ -518,6 +545,7 @@ public class PlaybackManager {
     // Start a song on Spotify via App Remote, on whichever device is active.
     private void playOnSpotify(SongModel song) {
         if (spotifyAppRemote != null && isConnected) {
+            tunaroStartedUri = song.getUri();
             // Starting a normal song leaves any active snippet: tear down snippet
             // state so listen-tracking, auto-advance and seekbar seeking all resume.
             if (isSnippetPlaying || isSnippetMode) {
@@ -533,6 +561,7 @@ public class PlaybackManager {
                     })
                     .setErrorCallback(throwable -> {
                         Log.e(TAG, "Error playing song: " + throwable.getMessage());
+                        if (song.getUri().equals(tunaroStartedUri)) tunaroStartedUri = null;
                     });
         }
     }
@@ -1113,6 +1142,7 @@ public class PlaybackManager {
             stopSnippetPlayback();
             return;
         }
+        tunaroStartedUri = uri;
         spotifyAppRemote.getPlayerApi().play(uri)
                 .setResultCallback(empty -> {
                     // Add delay to ensure song loads
