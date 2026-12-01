@@ -442,4 +442,26 @@ public class PlaybackModelTest {
         // mode; hasNext() decides whether the swipe may commit.
         assertNull(model.peekNext());
     }
+
+    @Test
+    public void addToQueueWhileSomethingElsePlaysEnqueuesWithoutCurrentSong() {
+        PlaybackModel<Song> model = new PlaybackModel<>();
+        Song a = song("a");
+
+        assertEquals(PlaybackModel.AddResult.ENQUEUED, model.addToQueue(a, false));
+        assertTrue(model.isInQueue(a));
+
+        NavDecision<Song> decision = model.next(PlaybackModel.BoundaryMode.STOP);
+        assertEquals(Action.PLAY, decision.action);
+        assertSame(a, decision.song);
+    }
+
+    @Test
+    public void addToQueueWithNothingPlayingAsksToPlayNowEvenWithACurrentSong() {
+        PlaybackModel<Song> model = new PlaybackModel<>();
+        model.onTrackConfirmed(song("a"), PlayReason.FRESH);
+
+        assertEquals(PlaybackModel.AddResult.PLAY_NOW, model.addToQueue(song("b"), true));
+        assertEquals(PlaybackModel.AddResult.REJECTED, model.addToQueue(song("a"), true));
+    }
 }

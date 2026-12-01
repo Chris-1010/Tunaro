@@ -49,6 +49,13 @@ public final class UiFeedback {
         }
     }
 
+    /** The resumed Activity, if one is on screen and usable (e.g. to host a dialog). */
+    @Nullable
+    public static Activity foregroundActivity() {
+        Activity activity = foreground.get();
+        return isUsable(activity) ? activity : null;
+    }
+
     public static void show(@Nullable Context context, @NonNull CharSequence message) {
         show(context, message, 0, null);
     }

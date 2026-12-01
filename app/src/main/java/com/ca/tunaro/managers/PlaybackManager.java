@@ -1,5 +1,6 @@
 package com.ca.tunaro.managers;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
@@ -10,12 +11,14 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
+import com.ca.tunaro.R;
 import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongSnippet;
 import com.ca.tunaro.services.PlaybackService;
 import com.ca.tunaro.utils.DeviceChecker;
 import com.ca.tunaro.utils.DeviceSelection;
+import com.ca.tunaro.utils.PlaybackDevices;
 import com.ca.tunaro.utils.SongCache;
 import com.ca.tunaro.utils.UiFeedback;
 import com.spotify.android.appremote.api.ConnectionParams;
@@ -110,7 +113,7 @@ public class PlaybackManager {
     private boolean queueAdvancePending = false;
     // The delayed end-of-song advance, held so a manual transition or disconnect can drop it
     // instead of letting it fire a second skip.
-    private final Runnable autoAdvanceRunnable = this::next;
+    private final Runnable autoAdvanceRunnable = this::advance;
     // Bumped whenever a pending advance is cancelled, so an in-flight pre-advance device
     // check can tell its advance was dropped while it waited for the Web API.
     private int advanceGeneration = 0;
@@ -131,6 +134,11 @@ public class PlaybackManager {
     private Boolean lastKnownDormant = null;
     private String activeDeviceName = null;
     private long lastDeviceCheckMs = -DEVICE_UI_CHECK_INTERVAL_MS;
+    // Gives Spotify a moment to make this phone the active device after a transfer,
+    // before App Remote is asked to play.
+    private static final long TRANSFER_SETTLE_MS = 500;
+    // Only the latest "play from Tunaro" request may play once its device check returns.
+    private int playRequestGeneration = 0;
     //#endregion
 
     //#region Playback-session lifetime anchor (ADR-0002)
@@ -498,7 +506,17 @@ public class PlaybackManager {
         );
     }
 
+    /**
+     * Play a song chosen in Tunaro (tap, long-press). Goes through the device gate: when a
+     * non-selected device is playing, playback moves to this phone first.
+     */
     public void playSong(SongModel song) {
+        if (song == null) return;
+        playFromTunaro(() -> playFresh(song));
+    }
+
+    // Start a song on Spotify via App Remote, on whichever device is active.
+    private void playOnSpotify(SongModel song) {
         if (spotifyAppRemote != null && isConnected) {
             // Starting a normal song leaves any active snippet: tear down snippet
             // state so listen-tracking, auto-advance and seekbar seeking all resume.
@@ -526,22 +544,28 @@ public class PlaybackManager {
         if (songs == null || songs.isEmpty() || startIndex < 0 || startIndex >= songs.size())
             return;
 
-        SongModel start = model.seedSecondary(songs, startIndex);
-        if (start == null) {
-            Log.w(TAG, "playQueue: No playable songs in queue");
-            queueAdvancePending = false;
-            return;
-        }
+        // Seed only once the device gate has cleared, so a failed transfer to this
+        // phone leaves the queue untouched.
+        playFromTunaro(() -> {
+            SongModel start = model.seedSecondary(songs, startIndex);
+            if (start == null) {
+                Log.w(TAG, "playQueue: No playable songs in queue");
+                queueAdvancePending = false;
+                return;
+            }
 
-        Log.i(TAG, "Created secondary queue with " + songs.size() + " songs. Anchored at: " + start.getName());
-        playFresh(start);
+            Log.i(TAG, "Created secondary queue with " + songs.size() + " songs. Anchored at: " + start.getName());
+            playFresh(start);
+        });
     }
 
     public void skipToSong(SongModel song) {
-        SongModel found = model.skipToSecondary(song);
-        // Found in the playlist flow → anchor and play it; otherwise play
-        // individually without touching the queue.
-        playFresh(found != null ? found : song);
+        playFromTunaro(() -> {
+            SongModel found = model.skipToSecondary(song);
+            // Found in the playlist flow → anchor and play it; otherwise play
+            // individually without touching the queue.
+            playFresh(found != null ? found : song);
+        });
     }
 
     public void clearQueue() {
@@ -550,12 +574,15 @@ public class PlaybackManager {
     }
 
     // Add a song to the primary (explicit) queue. With nothing playing, start it
-    // immediately. No-op if the song is already current or already queued.
+    // immediately (through the device gate). No-op if the song is already current or
+    // already queued. While dormant, "nothing playing" means the active device is
+    // paused, since the model does not track what that device plays.
     public boolean addToQueue(SongModel song) {
-        switch (model.addToQueue(song)) {
+        boolean nothingPlaying = queueDormant ? !isPlaying : model.getCurrentSong() == null;
+        switch (model.addToQueue(song, nothingPlaying)) {
             case PLAY_NOW:
                 Log.i(TAG, "addToQueue: nothing playing, starting '" + song.getName() + "'");
-                playFresh(song);
+                playFromTunaro(() -> playFresh(song));
                 return true;
             case ENQUEUED:
                 Log.i(TAG, "addToQueue: '" + song.getName() + "' enqueued");
@@ -688,7 +715,119 @@ public class PlaybackManager {
     // end-of-song share this one operation (ADR-0001): behind the Live Edge it
     // replays history, at the Live Edge it consumes the queues, and at the end of
     // the queue it follows the boundary policy (ADR-0002).
+    //#region Play from Tunaro (device gate)
+
+    // Every playback Tunaro starts (song tap, long-press, snippet, swipe-to-queue with
+    // nothing playing) runs through here. A selected or no active device plays at once;
+    // a non-selected one has playback moved to this phone first. If that fails nothing
+    // plays and the queue is left as it was.
+    private void playFromTunaro(Runnable play) {
+        final int request = ++playRequestGeneration;
+        if (applicationContext == null) {
+            play.run();
+            return;
+        }
+        DeviceChecker.check(applicationContext, result -> {
+            if (request != playRequestGeneration) return;
+            applyDeviceResult(result);
+            if (result == null) {
+                // Check failed: trust the last known state.
+                if (queueDormant) {
+                    showTransferFailure(play);
+                } else {
+                    play.run();
+                }
+                return;
+            }
+            switch (DeviceSelection.playRoute(result.state, result.thisPhone)) {
+                case PLAY_HERE:
+                    play.run();
+                    break;
+                case TRANSFER:
+                    transferToThisPhone(result.thisPhone.device, request, play);
+                    break;
+                case PICK_THIS_PHONE:
+                    pickThisPhone(result, request, play);
+                    break;
+                default:
+                    Log.w(TAG, "play: this phone is not among the online devices");
+                    showTransferFailure(play);
+                    break;
+            }
+        });
+    }
+
+    // This phone is not yet identified: ask once. Picking the device that is already
+    // active plays straight away; any other choice moves playback there first.
+    private void pickThisPhone(DeviceChecker.Result result, int request, Runnable play) {
+        Activity activity = UiFeedback.foregroundActivity();
+        if (activity == null) {
+            showTransferFailure(play);
+            return;
+        }
+        PlaybackDevices.showThisPhonePicker(activity, result.thisPhone.candidates, picked -> {
+            if (request != playRequestGeneration) return;
+            DeviceSelection.DeviceRef active = PlaybackDevices.toRef(result.active);
+            if (active != null && DeviceSelection.matches(picked, active)) {
+                lastKnownDormant = false;
+                setQueueDormant(false, active.name);
+                play.run();
+            } else {
+                transferToThisPhone(picked, request, play);
+            }
+        }, null);
+    }
+
+    private void transferToThisPhone(DeviceSelection.DeviceRef phone, int request, Runnable play) {
+        if (phone == null || phone.id == null || phone.id.isEmpty()) {
+            showTransferFailure(play);
+            return;
+        }
+        Log.i(TAG, "play: moving playback to this phone (" + phone.name + ") first");
+        DeviceChecker.transferPlayback(phone.id, false, new DeviceChecker.TransferCallback() {
+            @Override
+            public void onTransferred() {
+                if (request != playRequestGeneration) return;
+                lastKnownDormant = false;
+                setQueueDormant(false, phone.name);
+                mainHandler.postDelayed(() -> {
+                    if (request == playRequestGeneration) play.run();
+                }, TRANSFER_SETTLE_MS);
+            }
+
+            @Override
+            public void onFailed(@Nullable Throwable error) {
+                if (request != playRequestGeneration) return;
+                Log.e(TAG, "play: transfer to this phone failed", error);
+                showTransferFailure(play);
+            }
+        });
+    }
+
+    private void showTransferFailure(Runnable play) {
+        if (applicationContext == null) return;
+        UiFeedback.show(applicationContext, "Couldn't move playback to this phone", R.string.retry,
+                () -> playFromTunaro(play));
+    }
+
+    //#endregion
+
+    // While the queue is dormant, a manual next/previous is passed to Spotify on the
+    // active device and leaves the queue and Play History alone.
     public void next() {
+        if (queueDormant) {
+            if (isSnippetMode) stopSnippetPlayback();
+            Log.i(TAG, "nav: queue dormant, Spotify skipNext on " + activeDeviceName);
+            cancelPendingAdvance();
+            skipToNextOnSpotify();
+            return;
+        }
+        advance();
+    }
+
+    // The queue-driven forward step, also used by the end-of-song auto-advance once the
+    // pre-advance device check has confirmed a selected device is playing.
+    private void advance() {
         if (isSnippetMode) stopSnippetPlayback();
         applyDecision(model.next(currentBoundaryMode()));
     }
@@ -697,6 +836,14 @@ public class PlaybackManager {
     // current song.
     public void previous() {
         if (isSnippetMode) stopSnippetPlayback();
+        if (queueDormant) {
+            Log.i(TAG, "nav: queue dormant, Spotify skipPrevious on " + activeDeviceName);
+            cancelPendingAdvance();
+            if (spotifyAppRemote != null && isConnected) {
+                spotifyAppRemote.getPlayerApi().skipPrevious();
+            }
+            return;
+        }
         applyDecision(model.previous());
     }
 
@@ -704,26 +851,26 @@ public class PlaybackManager {
     // Whether a right-swipe would replay an earlier song (vs. restart the current
     // one). The carousel rubber-bands when this is false.
     public boolean hasPrevious() {
-        return model.hasPrevious();
+        return queueDormant || model.hasPrevious();
     }
 
     // Whether a left-swipe would advance to another track under the current
     // boundary policy. False only in Stop mode at the end of the queue, where the
     // carousel rubber-bands.
     public boolean hasNext() {
-        return model.hasNext(currentBoundaryMode());
+        return queueDormant || model.hasNext(currentBoundaryMode());
     }
 
     // The song a right-swipe would land on, or null at the start of Play History.
     // Lets the carousel show the incoming panel before the commit.
     public SongModel peekPreviousSong() {
-        return model.peekPrevious();
+        return queueDormant ? null : model.peekPrevious();
     }
 
     // The song a left-swipe would land on, or null when the incoming track is
     // unknown (end of queue in Recommendations mode → show a neutral placeholder).
     public SongModel peekNextSong() {
-        return model.peekNext();
+        return queueDormant ? null : model.peekNext();
     }
 
     // Translate a navigation decision into the matching Spotify action. Every
@@ -736,7 +883,7 @@ public class PlaybackManager {
             case PLAY:
                 pendingReason = decision.reason;
                 Log.i(TAG, "nav: playing '" + decision.song.getName() + "' (" + decision.reason + ")");
-                playSong(decision.song);
+                playOnSpotify(decision.song);
                 break;
             case SEEK_TO_START:
                 Log.i(TAG, "nav: at start of history, restarting current song");
@@ -758,7 +905,7 @@ public class PlaybackManager {
     private void playFresh(SongModel song) {
         cancelPendingAdvance();
         pendingReason = PlaybackModel.PlayReason.FRESH;
-        playSong(song);
+        playOnSpotify(song);
     }
 
     private void skipToNextOnSpotify() {
@@ -913,6 +1060,11 @@ public class PlaybackManager {
             connectSpotify(applicationContext, () -> playSnippet(snippet));
             return;
         }
+        playFromTunaro(() -> startSnippet(snippet));
+    }
+
+    private void startSnippet(SongSnippet snippet) {
+        if (!isConnected || spotifyAppRemote == null) return;
 
         // Cancel any existing snippet timer
         cancelCurrentSnippetTimer();

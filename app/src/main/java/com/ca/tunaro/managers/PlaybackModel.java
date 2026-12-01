@@ -88,10 +88,19 @@ public class PlaybackModel<T extends Playable> {
      * Queue. A song that is already current or already queued is rejected.
      */
     public AddResult addToQueue(T song) {
+        return addToQueue(song, getCurrentSong() == null);
+    }
+
+    /**
+     * As {@link #addToQueue(Playable)}, with the caller deciding whether anything is
+     * playing (e.g. a non-selected device playing a song unknown to this model). When
+     * something is playing the song is appended even if this model has no current song.
+     */
+    public AddResult addToQueue(T song, boolean nothingPlaying) {
         if (song == null || isCurrent(song) || isInQueue(song)) {
             return AddResult.REJECTED;
         }
-        if (getCurrentSong() == null) {
+        if (nothingPlaying) {
             return AddResult.PLAY_NOW;
         }
         primaryQueue.add(song);
