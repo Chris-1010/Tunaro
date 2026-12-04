@@ -20,6 +20,7 @@ import com.ca.tunaro.utils.DeviceChecker;
 import com.ca.tunaro.utils.DeviceSelection;
 import com.ca.tunaro.utils.PlaybackDevices;
 import com.ca.tunaro.utils.SongCache;
+import com.ca.tunaro.utils.SpotifyUpcomingChecker;
 import com.ca.tunaro.utils.UiFeedback;
 import com.spotify.android.appremote.api.ConnectionParams;
 import com.spotify.android.appremote.api.Connector;
@@ -201,6 +202,20 @@ public class PlaybackManager {
     });
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    // Spotify queue line state (main thread only).
+    private static final long SPOTIFY_UPCOMING_MIN_INTERVAL_MS = 10_000;
+    private static final long SPOTIFY_UPCOMING_TRACK_CHANGE_DELAY_MS = 1_500;
+    @Nullable
+    private SpotifyUpcomingChecker.Upcoming spotifyUpcoming;
+    private boolean spotifyUpcomingInFlight;
+    private boolean spotifyUpcomingPending;
+    private long lastSpotifyUpcomingCheckMs;
+    private boolean hadTunaroNext;
+    private final Runnable trackChangeUpcomingRefresh = () -> {
+        hadTunaroNext = model.hasNextSong();
+        refreshSpotifyUpcoming(true);
+    };
+
     public interface PlaybackListener {
         void onPlaybackStateChanged(boolean isPlaying, SongModel currentSong);
 
@@ -216,6 +231,10 @@ public class PlaybackManager {
         // Called when the queue turns dormant (a non-selected device is playing) or active
         // again, and when the active device changes while dormant. Also sent on addListener.
         default void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {}
+
+        // Called when what Spotify has lined up ahead of the Tunaro queue changes; null
+        // hides the playback-bar line. Also sent on addListener.
+        default void onSpotifyUpcomingChanged(@Nullable SpotifyUpcomingChecker.Upcoming upcoming) {}
     }
 
     private PlaybackManager() {
@@ -478,6 +497,9 @@ public class PlaybackManager {
                 checkDevice(null);
                 deviceChecked = true;
             }
+            if (trackChanged) {
+                refreshSpotifyUpcomingAfterTrackChange();
+            }
 
             // Set duration before listen tracking starts: the listen threshold
             // is a third of the track duration, so it must reflect the new track.
@@ -647,6 +669,7 @@ public class PlaybackManager {
         // phone leaves the queue untouched.
         playFromTunaro(() -> {
             SongModel start = model.seedSecondary(songs, startIndex);
+            onTunaroQueueChanged();
             if (start == null) {
                 Log.w(TAG, "playQueue: No playable songs in queue");
                 return;
@@ -668,6 +691,7 @@ public class PlaybackManager {
 
     public void clearQueue() {
         model.clearQueue();
+        onTunaroQueueChanged();
     }
 
     // Add a song to the primary (explicit) queue. With nothing playing, start it
@@ -676,7 +700,9 @@ public class PlaybackManager {
     // paused, since the model does not track what that device plays.
     public boolean addToQueue(SongModel song) {
         boolean nothingPlaying = queueDormant ? !isPlaying : model.getCurrentSong() == null;
-        switch (model.addToQueue(song, nothingPlaying)) {
+        PlaybackModel.AddResult added = model.addToQueue(song, nothingPlaying);
+        onTunaroQueueChanged();
+        switch (added) {
             case PLAY_NOW:
                 Log.i(TAG, "addToQueue: nothing playing, starting '" + song.getName() + "'");
                 playFromTunaro(() -> playFresh(song));
@@ -692,7 +718,9 @@ public class PlaybackManager {
     // Remove a song from whichever queue holds it. The currently-playing song
     // cannot be removed; the Anchor is fixed up to stay anchored.
     public boolean removeFromQueue(SongModel song) {
-        return model.removeFromQueue(song);
+        boolean removed = model.removeFromQueue(song);
+        if (removed) onTunaroQueueChanged();
+        return removed;
     }
 
     // True when the song is upcoming: queued in the primary queue, or ahead of
@@ -802,6 +830,72 @@ public class PlaybackManager {
         Log.i(TAG, "Queue " + (dormant ? "dormant (playing on " + deviceName + ")" : "active"));
         for (PlaybackListener listener : listeners) {
             listener.onQueueDormancyChanged(dormant, deviceName);
+        }
+        // The Spotify queue line only applies while the Tunaro queue is active.
+        refreshSpotifyUpcoming(true);
+    }
+
+    //#endregion
+
+    //#region Spotify queue line
+
+    /**
+     * Re-queries what Spotify has lined up ahead of the Tunaro queue (Web API, off the main
+     * thread). Skipped, and the line hidden, while the Tunaro queue has nothing upcoming or
+     * is dormant. Unforced calls (app resume) are throttled; a call during a running query
+     * reruns it once that query ends.
+     */
+    public void refreshSpotifyUpcoming(boolean force) {
+        mainHandler.post(() -> {
+            if (!model.hasNextSong() || queueDormant) {
+                spotifyUpcomingPending = false;
+                setSpotifyUpcoming(null);
+                return;
+            }
+            if (spotifyUpcomingInFlight) {
+                spotifyUpcomingPending = true;
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (!force && now - lastSpotifyUpcomingCheckMs < SPOTIFY_UPCOMING_MIN_INTERVAL_MS) {
+                return;
+            }
+            lastSpotifyUpcomingCheckMs = now;
+            spotifyUpcomingInFlight = true;
+            SpotifyUpcomingChecker.check(upcoming -> {
+                spotifyUpcomingInFlight = false;
+                // The Tunaro queue may have emptied or gone dormant while the query ran.
+                setSpotifyUpcoming(model.hasNextSong() && !queueDormant ? upcoming : null);
+                if (spotifyUpcomingPending) {
+                    spotifyUpcomingPending = false;
+                    refreshSpotifyUpcoming(true);
+                }
+            });
+        });
+    }
+
+    // Spotify's queue lags a track change slightly; query once it has settled.
+    private void refreshSpotifyUpcomingAfterTrackChange() {
+        mainHandler.removeCallbacks(trackChangeUpcomingRefresh);
+        mainHandler.postDelayed(trackChangeUpcomingRefresh, SPOTIFY_UPCOMING_TRACK_CHANGE_DELAY_MS);
+    }
+
+    // Hide the line as soon as the Tunaro queue empties; query when it gains songs.
+    private void onTunaroQueueChanged() {
+        boolean hasNext = model.hasNextSong();
+        if (!hasNext && spotifyUpcoming != null) {
+            refreshSpotifyUpcoming(true);
+        } else if (hasNext && !hadTunaroNext) {
+            refreshSpotifyUpcoming(true);
+        }
+        hadTunaroNext = hasNext;
+    }
+
+    private void setSpotifyUpcoming(@Nullable SpotifyUpcomingChecker.Upcoming upcoming) {
+        if (upcoming == null && spotifyUpcoming == null) return;
+        spotifyUpcoming = upcoming;
+        for (PlaybackListener listener : listeners) {
+            listener.onSpotifyUpcomingChanged(upcoming);
         }
     }
 
@@ -1014,6 +1108,7 @@ public class PlaybackManager {
                 }
 
                 listener.onQueueDormancyChanged(queueDormant, activeDeviceName);
+                listener.onSpotifyUpcomingChanged(spotifyUpcoming);
             }
         }
     }

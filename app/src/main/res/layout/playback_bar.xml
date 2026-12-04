@@ -84,6 +84,24 @@
             android:textColor="@color/text_secondary"
             android:textSize="@dimen/text_body_small"
             tools:text="Artist Name" />
+
+        <!--
+          Spotify queue line: what Spotify plays before the Tunaro queue. Not
+          clickable so bar swipes and taps still reach the carousel gesture; a
+          single marquee line keeps the bar height unchanged.
+        -->
+        <TextView
+            android:id="@+id/playback_spotify_upcoming"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="marquee"
+            android:marqueeRepeatLimit="1"
+            android:singleLine="true"
+            android:textColor="@color/text_tertiary"
+            android:textSize="11sp"
+            android:visibility="gone"
+            tools:text="Spotify has 3 songs lined up. Your Tunaro queue plays after these."
+            tools:visibility="visible" />
     </LinearLayout>
 
     <ImageButton

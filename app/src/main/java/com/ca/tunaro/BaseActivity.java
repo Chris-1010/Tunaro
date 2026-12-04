@@ -38,6 +38,7 @@ import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.ScreenTransitions;
 import com.ca.tunaro.utils.SelectedSongHolder;
+import com.ca.tunaro.utils.SpotifyUpcomingChecker;
 import com.ca.tunaro.utils.UiFeedback;
 
 import java.util.Locale;
@@ -64,6 +65,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     protected TextView artistName;
     protected ImageButton playPauseButton;
     protected ImageView deviceWarningIcon;
+    private TextView spotifyUpcomingLine;
 //    private TextView positionText;
 //    private TextView durationText;
 
@@ -183,6 +185,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
 
         // Re-sync playback bar state
         syncPlaybackBarState();
+        playbackManager.refreshSpotifyUpcoming(false);
     }
 
     @Override
@@ -262,6 +265,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselViewport = findViewById(R.id.playback_carousel_viewport);
         playPauseButton = findViewById(R.id.playback_play_pause);
         deviceWarningIcon = findViewById(R.id.playback_device_warning);
+        spotifyUpcomingLine = findViewById(R.id.playback_spotify_upcoming);
         if (deviceWarningIcon != null) {
             deviceWarningIcon.setOnClickListener(v -> showQueueDormantMessage());
         }
@@ -996,6 +1000,35 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     @Override
     public void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {
         setDeviceWarningVisible(dormant);
+    }
+
+    @Override
+    public void onSpotifyUpcomingChanged(@Nullable SpotifyUpcomingChecker.Upcoming upcoming) {
+        if (spotifyUpcomingLine == null) return;
+        runOnUiThread(() -> {
+            if (upcoming == null) {
+                spotifyUpcomingLine.setSelected(false);
+                spotifyUpcomingLine.setVisibility(View.GONE);
+                return;
+            }
+            String headline;
+            if (!upcoming.capped) {
+                headline = getResources().getQuantityString(
+                        R.plurals.spotify_upcoming_count, upcoming.count, upcoming.count);
+            } else if (upcoming.contextName != null && !upcoming.contextName.trim().isEmpty()) {
+                headline = getString(R.string.spotify_upcoming_context, upcoming.contextName);
+            } else {
+                headline = getString(R.string.spotify_upcoming_many, upcoming.count);
+            }
+            String text = getString(R.string.spotify_upcoming_suffix, headline);
+            if (!text.contentEquals(spotifyUpcomingLine.getText())
+                    || spotifyUpcomingLine.getVisibility() != View.VISIBLE) {
+                spotifyUpcomingLine.setText(text);
+                spotifyUpcomingLine.setVisibility(View.VISIBLE);
+                // Selection starts the one-shot marquee so the whole line can be read.
+                spotifyUpcomingLine.setSelected(true);
+            }
+        });
     }
 
     // Explains the dormant-queue icon: which device is playing and why the queue waits.
