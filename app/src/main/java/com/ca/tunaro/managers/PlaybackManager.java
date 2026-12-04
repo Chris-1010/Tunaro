@@ -133,6 +133,10 @@ public class PlaybackManager {
     // natural end.
     private static final long PAUSE_ECHO_MS = 3000;
     private long tunaroPauseAtMs = -PAUSE_ECHO_MS;
+    // Set on (re)connecting, cleared by the first player state with a track. While
+    // disconnected the local clock kept running from a stale anchor (and isPlaying is
+    // stale), so that first state is only a baseline, never an end-of-song signal.
+    private boolean awaitingFirstTrackState = true;
 
     //#region Selected-device gating (docs/plans/playback-devices.md §3-4)
     // While a non-selected Spotify Connect device is the active one, the queue is dormant:
@@ -312,6 +316,7 @@ public class PlaybackManager {
                 connectRetryCount = 0;
 
                 // Subscribe to player state to monitor playback
+                awaitingFirstTrackState = true;
                 subscribeToPlayerState();
 
                 // Notify listeners
@@ -417,6 +422,8 @@ public class PlaybackManager {
             final boolean clockNearEnd = PlaybackClock.isNearEnd(clockRemaining, clock.getDurationMs());
             final String previousUri = currentSong != null ? currentSong.getUri() : null;
             final boolean wasPlayingBefore = isPlaying;
+            final boolean baselineState = awaitingFirstTrackState;
+            awaitingFirstTrackState = false;
 
             boolean trackChanged = false;
             if (currentSong == null || !remoteTrack.uri.equals(currentSong.getUri())) {
@@ -438,7 +445,9 @@ public class PlaybackManager {
             // keeps playing until it runs out.
             boolean endedNaturally = false;
             boolean spotifyMovedOn = false;
-            if (!trackChanged && playerState.isPaused && wasPlayingBefore) {
+            if (baselineState) {
+                Log.d(TAG, "first player state since connecting: not checked for a song end");
+            } else if (!trackChanged && playerState.isPaused && wasPlayingBefore) {
                 endedNaturally = PlaybackClock.looksLikeNaturalEnd(
                         playerState.playbackPosition, remoteTrack.duration, clockRemaining)
                         && now - tunaroPauseAtMs > PAUSE_ECHO_MS;
