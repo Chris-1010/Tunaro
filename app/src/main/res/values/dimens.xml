@@ -1,6 +1,8 @@
 <resources>
     <!-- Default screen margins, per the Android Design guidelines. -->
     <dimen name="playback_bar_height">70dp</dimen>
+    <!-- The bar's card: playback_bar_height less the bar's 5dp top padding. -->
+    <dimen name="playback_bar_card_height">65dp</dimen>
     <!-- Spacing scale (4dp grid). -->
     <dimen name="space_xs">4dp</dimen>
     <dimen name="space_sm">8dp</dimen>

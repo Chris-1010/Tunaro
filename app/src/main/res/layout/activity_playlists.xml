@@ -86,7 +86,7 @@
         android:id="@+id/playback_bar"
         layout="@layout/playback_bar"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/playback_bar_height"
+        android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"

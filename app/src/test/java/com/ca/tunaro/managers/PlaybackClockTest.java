@@ -50,48 +50,74 @@ public class PlaybackClockTest {
     }
 
     @Test
-    public void endCheckDelayArmsJustBeforeLeadWindow() {
-        assertEquals(8_500, PlaybackClock.endCheckDelay(10_000, true, 200_000));
-        assertEquals(0, PlaybackClock.endCheckDelay(1_000, true, 200_000));
-        assertEquals(-1, PlaybackClock.endCheckDelay(10_000, false, 200_000));
-        assertEquals(-1, PlaybackClock.endCheckDelay(10_000, true, 0));
+    public void deviceCheckArmsFifteenSecondsBeforeTheEnd() {
+        assertEquals(45_000, PlaybackClock.deviceCheckDelay(60_000, true, 200_000));
+        assertEquals(0, PlaybackClock.deviceCheckDelay(10_000, true, 200_000));
+        assertEquals(-1, PlaybackClock.deviceCheckDelay(60_000, false, 200_000));
+        assertEquals(-1, PlaybackClock.deviceCheckDelay(60_000, true, 0));
     }
 
     @Test
-    public void decideAdvancesInsideLeadWindow() {
-        assertEquals(PlaybackClock.END_ADVANCE,
-                PlaybackClock.decideEndOfSong(1_500, true, 200_000, true, 10_000));
-        assertEquals(PlaybackClock.END_ADVANCE,
-                PlaybackClock.decideEndOfSong(200, true, 200_000, true, 10_000));
+    public void nearEndNeedsAKnownDurationAndTheLastTwoSeconds() {
+        assertTrue(PlaybackClock.isNearEnd(2_000, 200_000));
+        assertTrue(PlaybackClock.isNearEnd(0, 200_000));
+        assertFalse(PlaybackClock.isNearEnd(2_001, 200_000));
+        assertFalse(PlaybackClock.isNearEnd(0, 0));
     }
 
     @Test
-    public void decideRechecksWhenTooEarly() {
-        assertEquals(500, PlaybackClock.decideEndOfSong(2_000, true, 200_000, true, 10_000));
-        // Drift just outside the window never busy-loops.
-        assertEquals(PlaybackClock.MIN_RECHECK_MS,
-                PlaybackClock.decideEndOfSong(1_501, true, 200_000, true, 10_000));
-        // Too early is a re-check even when ineligible, so later state changes
-        // (a song queued, snippet detached) are still picked up near the end.
-        assertEquals(500, PlaybackClock.decideEndOfSong(2_000, true, 200_000, false, 10_000));
+    public void pausedAtTheEndIsANaturalEnd() {
+        assertTrue(PlaybackClock.looksLikeNaturalEnd(200_000, 200_000, 50_000));
+        assertTrue(PlaybackClock.looksLikeNaturalEnd(198_500, 200_000, 50_000));
     }
 
     @Test
-    public void decideDoesNothingWhenIneligiblePausedOrUnknown() {
-        assertEquals(PlaybackClock.END_NONE,
-                PlaybackClock.decideEndOfSong(1_000, true, 200_000, false, 10_000));
-        assertEquals(PlaybackClock.END_NONE,
-                PlaybackClock.decideEndOfSong(1_000, false, 200_000, true, 10_000));
-        assertEquals(PlaybackClock.END_NONE,
-                PlaybackClock.decideEndOfSong(1_000, true, 0, true, 10_000));
+    public void positionResetToZeroCountsOnlyWhenTheClockHadReachedTheEnd() {
+        assertTrue(PlaybackClock.looksLikeNaturalEnd(0, 200_000, 0));
+        assertTrue(PlaybackClock.looksLikeNaturalEnd(0, 200_000, 1_500));
+        assertFalse(PlaybackClock.looksLikeNaturalEnd(0, 200_000, 30_000));
     }
 
     @Test
-    public void decideWaitsOutGracePeriodAfterAdvance() {
-        assertEquals(2_000, PlaybackClock.decideEndOfSong(1_000, true, 200_000, true, 1_000));
-        assertEquals(PlaybackClock.MIN_RECHECK_MS,
-                PlaybackClock.decideEndOfSong(1_000, true, 200_000, true, 2_990));
-        assertEquals(PlaybackClock.END_ADVANCE,
-                PlaybackClock.decideEndOfSong(1_000, true, 200_000, true, 3_000));
+    public void pauseMidSongIsNotANaturalEnd() {
+        assertFalse(PlaybackClock.looksLikeNaturalEnd(100_000, 200_000, 100_000));
+        assertFalse(PlaybackClock.looksLikeNaturalEnd(197_000, 200_000, 3_000));
+        assertFalse(PlaybackClock.looksLikeNaturalEnd(200_000, 0, 0));
+    }
+
+    @Test
+    public void nullTrackNearEndOfTunaroTrackEndsAtOnce() {
+        assertEquals(PlaybackClock.NullTrackEnd.END_NOW,
+                PlaybackClock.decideNullTrackEnd(1_500, 155_151, true, false, false, false, true));
+        assertEquals(PlaybackClock.NullTrackEnd.END_NOW,
+                PlaybackClock.decideNullTrackEnd(0, 155_151, true, false, false, false, true));
+    }
+
+    @Test
+    public void nullTrackNearEndOfContextTrackNeedsConfirming() {
+        assertEquals(PlaybackClock.NullTrackEnd.CONFIRM,
+                PlaybackClock.decideNullTrackEnd(1_000, 200_000, true, false, false, false, false));
+    }
+
+    @Test
+    public void nullTrackIgnoredWhenNotAnEnd() {
+        // Mid-song (a transition), not playing (a duplicate null), Tunaro's own pause,
+        // the grace window, the reconnect baseline and an unknown duration.
+        PlaybackClock.NullTrackEnd ignore = PlaybackClock.NullTrackEnd.IGNORE;
+        assertEquals(ignore, PlaybackClock.decideNullTrackEnd(2_001, 200_000, true, false, false, false, true));
+        assertEquals(ignore, PlaybackClock.decideNullTrackEnd(1_000, 200_000, false, false, false, false, true));
+        assertEquals(ignore, PlaybackClock.decideNullTrackEnd(1_000, 200_000, true, true, false, false, true));
+        assertEquals(ignore, PlaybackClock.decideNullTrackEnd(1_000, 200_000, true, false, true, false, true));
+        assertEquals(ignore, PlaybackClock.decideNullTrackEnd(1_000, 200_000, true, false, false, true, true));
+        assertEquals(ignore, PlaybackClock.decideNullTrackEnd(0, 0, true, false, false, false, true));
+    }
+
+    @Test
+    public void nullTrackEndConfirmedOnlyWhenPlaybackStopped() {
+        assertTrue(PlaybackClock.confirmsNullTrackEnd(null, true, "spotify:track:a"));
+        assertTrue(PlaybackClock.confirmsNullTrackEnd("spotify:track:a", true, "spotify:track:a"));
+        assertFalse(PlaybackClock.confirmsNullTrackEnd("spotify:track:b", false, "spotify:track:a"));
+        assertFalse(PlaybackClock.confirmsNullTrackEnd("spotify:track:a", false, "spotify:track:a"));
+        assertFalse(PlaybackClock.confirmsNullTrackEnd("spotify:track:b", true, "spotify:track:a"));
     }
 }

@@ -16,6 +16,7 @@ import android.widget.ImageView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.graphics.Insets;
@@ -860,6 +861,13 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
             recyclerView.invalidateItemDecorations();
             highlightedUri = newUri;
         }
+    }
+
+    // Grey the queued edges and connecting line while the queue is dormant.
+    @Override
+    public void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {
+        super.onQueueDormancyChanged(dormant, activeDeviceName);
+        if (adapter != null) adapter.setQueueDormant(dormant);
     }
 
     // Start queue from this position

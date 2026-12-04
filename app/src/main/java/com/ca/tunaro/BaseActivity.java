@@ -38,6 +38,7 @@ import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.ScreenTransitions;
 import com.ca.tunaro.utils.SelectedSongHolder;
+import com.ca.tunaro.utils.SpotifyUpcomingChecker;
 import com.ca.tunaro.utils.UiFeedback;
 
 import java.util.Locale;
@@ -64,6 +65,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     protected TextView artistName;
     protected ImageButton playPauseButton;
     protected ImageView deviceWarningIcon;
+    private TextView spotifyUpcomingLine;
 //    private TextView positionText;
 //    private TextView durationText;
 
@@ -183,6 +185,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
 
         // Re-sync playback bar state
         syncPlaybackBarState();
+        playbackManager.refreshSpotifyUpcoming(false);
     }
 
     @Override
@@ -262,6 +265,10 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselViewport = findViewById(R.id.playback_carousel_viewport);
         playPauseButton = findViewById(R.id.playback_play_pause);
         deviceWarningIcon = findViewById(R.id.playback_device_warning);
+        spotifyUpcomingLine = findViewById(R.id.playback_spotify_upcoming);
+        if (deviceWarningIcon != null) {
+            deviceWarningIcon.setOnClickListener(v -> showQueueDormantMessage());
+        }
 //        positionText = findViewById(R.id.playback_position);
 //        durationText = findViewById(R.id.playback_duration);
 
@@ -389,7 +396,8 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselDragging = true;
         carouselDirection = direction;
         cancelPendingTrackAnimation();
-        boolean committable = direction > 0 ? playbackManager.hasPrevious() : playbackManager.hasNext();
+        // Next always commits: at the end of the Tunaro queue it delegates to Spotify.
+        boolean committable = direction < 0 || playbackManager.hasPrevious();
         carouselDeadEnd = !committable;
         removeIncomingPanel();
         if (!carouselDeadEnd) {
@@ -401,7 +409,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     }
 
     // Build the incoming neighbour panel off to the incoming side of the viewport.
-    // A null song (Recommendations past the end of the queue) renders a neutral
+    // A null song (Spotify picks past the end of the Tunaro queue) renders a neutral
     // placeholder that resolves when the real track change lands.
     private View createIncomingPanel(SongModel incoming, int direction) {
         View panel = LayoutInflater.from(this)
@@ -454,8 +462,8 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselDragging = false;
 
         if (carouselDeadEnd) {
-            // No neighbour to reveal (start of history, or Stop mode at the end of
-            // the queue): rubber-band back with no action.
+            // No neighbour to reveal (start of history): rubber-band back with no
+            // action.
             springCurrentPanelHome();
             return;
         }
@@ -690,7 +698,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
                 return;
             }
 
-            // A placeholder commit (Recommendations past the end) resolves here when
+            // A placeholder commit (Spotify picks past the end of the queue) resolves here when
             // the real track change arrives: swap the parked current panel onto it.
             if (carouselAwaitingTrack && currentSong != null) {
                 carouselAwaitingTrack = false;
@@ -987,6 +995,45 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);
         });
+    }
+
+    @Override
+    public void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {
+        setDeviceWarningVisible(dormant);
+    }
+
+    @Override
+    public void onSpotifyUpcomingChanged(@Nullable SpotifyUpcomingChecker.Upcoming upcoming) {
+        if (spotifyUpcomingLine == null) return;
+        runOnUiThread(() -> {
+            if (upcoming == null) {
+                spotifyUpcomingLine.setVisibility(View.GONE);
+                return;
+            }
+            String text;
+            if (!upcoming.capped) {
+                text = getResources().getQuantityString(
+                        R.plurals.spotify_upcoming_count, upcoming.count, upcoming.count);
+            } else if (upcoming.contextName != null && !upcoming.contextName.trim().isEmpty()) {
+                text = getString(R.string.spotify_upcoming_context, upcoming.contextName);
+            } else {
+                text = getString(R.string.spotify_upcoming_many, upcoming.count);
+            }
+            if (!text.contentEquals(spotifyUpcomingLine.getText())
+                    || spotifyUpcomingLine.getVisibility() != View.VISIBLE) {
+                spotifyUpcomingLine.setText(text);
+                spotifyUpcomingLine.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    // Explains the dormant-queue icon: which device is playing and why the queue waits.
+    private void showQueueDormantMessage() {
+        String device = PlaybackManager.getInstance().getActiveDeviceName();
+        if (device == null || device.trim().isEmpty()) {
+            device = getString(R.string.queue_dormant_unknown_device);
+        }
+        showMessage(getString(R.string.queue_dormant_message, device));
     }
 
     public void setDeviceWarningVisible(boolean visible) {

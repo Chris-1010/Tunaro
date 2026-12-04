@@ -522,6 +522,11 @@ public class ArtistSongsFragment extends Fragment
         }
     }
 
+    // Greys (or restores) the queued edges and connecting line while the queue is dormant.
+    public void setQueueDormant(boolean dormant) {
+        if (adapter != null) adapter.setQueueDormant(dormant);
+    }
+
     //#region Helpers
 
     private SongModel fromTrack(Track t) {

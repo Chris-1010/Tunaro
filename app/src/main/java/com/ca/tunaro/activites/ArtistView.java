@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -381,6 +382,14 @@ public class ArtistView extends BaseActivity {
         super.onPlaybackStateChanged(isPlaying, currentSong);
         ArtistSongsFragment songs = songsFragment();
         if (songs != null) songs.refreshPlaybackState();
+    }
+
+    // Forwards the dormant-queue state so the Songs tab can grey its queued edges.
+    @Override
+    public void onQueueDormancyChanged(boolean dormant, @Nullable String activeDeviceName) {
+        super.onQueueDormancyChanged(dormant, activeDeviceName);
+        ArtistSongsFragment songs = songsFragment();
+        if (songs != null) songs.setQueueDormant(dormant);
     }
 
     // Collapses the parallax header (animated) so the song/album rows fill more of the screen.
