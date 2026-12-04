@@ -476,7 +476,8 @@ public class PlaybackManager {
             // started passed the device gate, so it records at once (navigation relies on
             // the cursor moving promptly); any other change waits for the device check.
             boolean deviceChecked = false;
-            if (!remoteTrack.uri.equals(lastRecordedUri)) {
+            final boolean newTrack = !remoteTrack.uri.equals(lastRecordedUri);
+            if (newTrack) {
                 final String uri = remoteTrack.uri;
                 lastRecordedUri = uri;
                 final PlaybackModel.PlayReason reason = pendingReason;
@@ -512,7 +513,9 @@ public class PlaybackManager {
                 checkDevice(null);
                 deviceChecked = true;
             }
-            if (trackChanged) {
+            // Keyed on the recorder's URI, not trackChanged: Tunaro's own plays set
+            // currentSong optimistically, so trackChanged can miss them.
+            if (newTrack) {
                 refreshSpotifyUpcomingAfterTrackChange();
             }
 
