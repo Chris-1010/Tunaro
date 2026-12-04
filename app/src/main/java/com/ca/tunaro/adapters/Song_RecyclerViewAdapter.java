@@ -223,6 +223,8 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
     public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
         super.onDetachedFromRecyclerView(recyclerView);
         if (queueColorAnimator != null) queueColorAnimator.cancel();
+        // A fade cut short would otherwise leave a mid-fade colour until the next flip.
+        queueEdgeColor = queueDormant ? queueDormantColor : queueActiveColor;
         if (attachedRecyclerView == recyclerView) attachedRecyclerView = null;
     }
 
