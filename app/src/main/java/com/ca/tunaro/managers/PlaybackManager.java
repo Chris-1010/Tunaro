@@ -484,6 +484,12 @@ public class PlaybackManager {
                 final SongModel confirmed = currentSong;
                 boolean fromTunaro = uri.equals(tunaroStartedUri);
                 tunaroStartedUri = null;
+                if (!takeOver && !uri.equals(lastTunaroPlayedUri)) {
+                    // Spotify is now playing a track of its own; forget Tunaro's last one
+                    // so the same song turning up later in a Spotify context isn't
+                    // mistaken for a Tunaro track ending (the "moved on" rule).
+                    lastTunaroPlayedUri = null;
+                }
                 if (takeOver) {
                     // The track Spotify slipped in is replaced at once; keep it out of
                     // Play History.
