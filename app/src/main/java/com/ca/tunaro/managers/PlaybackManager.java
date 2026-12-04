@@ -137,6 +137,12 @@ public class PlaybackManager {
     // disconnected the local clock kept running from a stale anchor (and isPlaying is
     // stale), so that first state is only a baseline, never an end-of-song signal.
     private boolean awaitingFirstTrackState = true;
+    // Song whose end a null-track state already handled (or is confirming), so the
+    // duplicate null states Spotify sends act once. Cleared when a track plays again.
+    private String nullEndUri = null;
+    // Delay before re-reading the player state to confirm a null-track end of a track
+    // from a Spotify context.
+    private static final long NULL_END_CONFIRM_MS = 1000;
 
     //#region Selected-device gating (docs/plans/playback-devices.md §3-4)
     // While a non-selected Spotify Connect device is the active one, the queue is dormant:
@@ -424,6 +430,9 @@ public class PlaybackManager {
             final boolean wasPlayingBefore = isPlaying;
             final boolean baselineState = awaitingFirstTrackState;
             awaitingFirstTrackState = false;
+            if (!playerState.isPaused) {
+                nullEndUri = null;
+            }
 
             boolean trackChanged = false;
             if (currentSong == null || !remoteTrack.uri.equals(currentSong.getUri())) {
@@ -571,11 +580,33 @@ public class PlaybackManager {
             // changes when a real track arrives to replace the current one.
             //
             // Tracking, however, should stop — there is no live track to poll.
-            if (PlaybackClock.isNearEnd(clock.remainingAt(SystemClock.elapsedRealtime()),
-                    clock.getDurationMs())) {
-                // Logged only: a null track is also reported mid-transition, so it is not
-                // treated as an end. Shows on device whether Spotify ends this way.
-                Log.d(TAG, "null track reported near the end of the song (not treated as an end)");
+            // Spotify on the same phone ends a context-less track with a null track
+            // instead of a paused state, so a null near the end can be a natural end.
+            // Decided on the clock as it stood before this state stops it.
+            final long now = SystemClock.elapsedRealtime();
+            final long clockRemaining = clock.remainingAt(now);
+            final String endedUri = currentSong != null ? currentSong.getUri() : null;
+            boolean nullEnd = false;
+            if (endedUri != null && !endedUri.equals(nullEndUri)) {
+                PlaybackClock.NullTrackEnd decision = PlaybackClock.decideNullTrackEnd(
+                        clockRemaining, clock.getDurationMs(), isPlaying,
+                        now - tunaroPauseAtMs <= PAUSE_ECHO_MS,
+                        now - lastAdvanceTimeMs < PlaybackClock.ADVANCE_GRACE_MS,
+                        awaitingFirstTrackState, endedUri.equals(lastTunaroPlayedUri));
+                if (decision == PlaybackClock.NullTrackEnd.END_NOW) {
+                    nullEndUri = endedUri;
+                    Log.i(TAG, "natural end (null track): clockRemaining=" + clockRemaining
+                            + ", dur=" + clock.getDurationMs() + ", from Tunaro");
+                    nullEnd = shouldAdvanceAtEnd(now);
+                } else if (decision == PlaybackClock.NullTrackEnd.CONFIRM) {
+                    nullEndUri = endedUri;
+                    Log.d(TAG, "null track near the end of a Spotify context track: confirming in "
+                            + NULL_END_CONFIRM_MS + "ms");
+                    mainHandler.postDelayed(() -> confirmNullTrackEnd(endedUri, clockRemaining),
+                            NULL_END_CONFIRM_MS);
+                } else if (PlaybackClock.isNearEnd(clockRemaining, clock.getDurationMs())) {
+                    Log.d(TAG, "null track reported near the end of the song (not treated as an end)");
+                }
             }
             stopListenTracking();
             cancelEndDeviceCheck();
@@ -597,6 +628,11 @@ public class PlaybackManager {
             // the session is not torn down here; instead arm the idle timeout so a
             // real stop is eventually reaped without risking a mid-transition kill.
             updateSessionForState(false);
+
+            // Last, once this state is fully applied: hand over to the Tunaro queue.
+            if (nullEnd) {
+                advance();
+            }
         }
     }
 
@@ -1586,6 +1622,43 @@ public class PlaybackManager {
         endCheckedUri = uri;
         Log.d(TAG, "pre-end device check for '" + currentSong.getName() + "'");
         checkDevice(null);
+    }
+
+    // Second step for a null track near the end of a Spotify context track: the context
+    // may simply be moving to its next track, so only a reading that still shows no track,
+    // or the same track paused, counts as a natural end.
+    private void confirmNullTrackEnd(String endedUri, long clockRemaining) {
+        if (!endedUri.equals(nullEndUri) || currentSong == null
+                || !endedUri.equals(currentSong.getUri())) {
+            Log.d(TAG, "null-track end not confirmed: playback moved on");
+            return;
+        }
+        if (spotifyAppRemote == null || !isConnected) return;
+        spotifyAppRemote.getPlayerApi().getPlayerState().setResultCallback(state -> {
+            if (!endedUri.equals(nullEndUri) || currentSong == null
+                    || !endedUri.equals(currentSong.getUri())) {
+                Log.d(TAG, "null-track end not confirmed: playback moved on");
+                return;
+            }
+            String reportedUri = state != null && state.track != null ? state.track.uri : null;
+            boolean reportedPaused = state == null || state.isPaused;
+            if (!PlaybackClock.confirmsNullTrackEnd(reportedUri, reportedPaused, endedUri)) {
+                Log.d(TAG, "null-track end not confirmed: Spotify reports "
+                        + (reportedPaused ? "paused " : "playing ") + reportedUri);
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (now - tunaroPauseAtMs <= PAUSE_ECHO_MS) {
+                Log.d(TAG, "null-track end not confirmed: Tunaro paused since");
+                return;
+            }
+            Log.i(TAG, "natural end (null track, confirmed): clockRemaining=" + clockRemaining
+                    + ", reported " + (reportedUri == null ? "no track" : "paused same track")
+                    + ", from Spotify context");
+            if (shouldAdvanceAtEnd(now)) {
+                advance();
+            }
+        });
     }
 
     // Whether a detected song end should pop the Tunaro queue: only while it is active (a

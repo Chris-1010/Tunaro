@@ -88,4 +88,52 @@ public final class PlaybackClock {
         return reportedPositionMs <= NATURAL_END_TOLERANCE_MS
                 && clockRemainingMs <= NATURAL_END_TOLERANCE_MS;
     }
+
+    /** What a null-track player state near the end of a song means. */
+    public enum NullTrackEnd {
+        /** Not an end (transition, Tunaro's own pause, a stale clock, ...). */
+        IGNORE,
+        /** A track Tunaro started ran out: treat as a natural end at once. */
+        END_NOW,
+        /** A track from a Spotify context: confirm with a fresh reading first. */
+        CONFIRM
+    }
+
+    /**
+     * Decides whether a null-track state ends the song. Spotify on the same phone reports
+     * the end of a context-less track as a null track rather than a paused state.
+     *
+     * @param clockRemainingMs time left per the local clock just before the null state
+     * @param durationMs       track duration (0 or less = unknown)
+     * @param wasPlaying       whether the song was playing just before
+     * @param tunaroPaused     whether Tunaro asked for a pause moments ago
+     * @param inGraceWindow    whether a Tunaro-started transition is still settling
+     * @param baselineState    whether no track state has arrived since (re)connecting
+     * @param fromTunaro       whether the current song is the one Tunaro last started
+     */
+    public static NullTrackEnd decideNullTrackEnd(long clockRemainingMs, long durationMs,
+                                                  boolean wasPlaying, boolean tunaroPaused,
+                                                  boolean inGraceWindow, boolean baselineState,
+                                                  boolean fromTunaro) {
+        if (baselineState || !wasPlaying || tunaroPaused || inGraceWindow
+                || !isNearEnd(clockRemainingMs, durationMs)) {
+            return NullTrackEnd.IGNORE;
+        }
+        return fromTunaro ? NullTrackEnd.END_NOW : NullTrackEnd.CONFIRM;
+    }
+
+    /**
+     * Whether a fresh reading taken shortly after a null track near the end of
+     * {@code endedUri} confirms the song ran out: still no track, or the same track paused.
+     * A playing track (or a different one) means Spotify carried on.
+     *
+     * @param reportedUri    track in the fresh reading, or null when none is reported
+     * @param reportedPaused whether the fresh reading is paused
+     * @param endedUri       the song that was near its end
+     */
+    public static boolean confirmsNullTrackEnd(String reportedUri, boolean reportedPaused,
+                                               String endedUri) {
+        if (reportedUri == null) return true;
+        return reportedPaused && reportedUri.equals(endedUri);
+    }
 }
