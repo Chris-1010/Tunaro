@@ -429,16 +429,6 @@ public class PlaybackManager {
                 }
             }
 
-            // Centralized Play History recording (ADR-0001): every track change —
-            // app-initiated or a Spotify recommendation — is recorded here. Keyed
-            // on its own lastRecordedUri (not currentSong) so an optimistic
-            // currentSong set by playSong() can't suppress it. The pending reason
-            // distinguishes a fresh play from a navigation replay; it resets to
-            // FRESH so the next unsolicited change (e.g. autoplay) records.
-            //
-            // Only plays on a selected device join Play History. A track Tunaro itself
-            // started passed the device gate, so it records at once (navigation relies on
-            // the cursor moving promptly); any other change waits for the device check.
             // End of song (docs/plans/playback-devices.md §7, §9). Spotify is never cut
             // short; Tunaro acts only once the song has run out, on one of two signals:
             //  - natural end: the same track pauses at its end without Tunaro asking;
@@ -466,6 +456,16 @@ public class PlaybackManager {
             }
             boolean takeOver = (endedNaturally || spotifyMovedOn) && shouldAdvanceAtEnd(now);
 
+            // Centralized Play History recording (ADR-0001): every track change —
+            // app-initiated or a Spotify recommendation — is recorded here. Keyed
+            // on its own lastRecordedUri (not currentSong) so an optimistic
+            // currentSong set by playSong() can't suppress it. The pending reason
+            // distinguishes a fresh play from a navigation replay; it resets to
+            // FRESH so the next unsolicited change (e.g. autoplay) records.
+            //
+            // Only plays on a selected device join Play History. A track Tunaro itself
+            // started passed the device gate, so it records at once (navigation relies on
+            // the cursor moving promptly); any other change waits for the device check.
             boolean deviceChecked = false;
             if (!remoteTrack.uri.equals(lastRecordedUri)) {
                 final String uri = remoteTrack.uri;
