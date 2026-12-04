@@ -123,11 +123,6 @@ public final class PlaybackDevices {
      * means {@link #showThisPhonePicker} should be shown once.
      */
     @NonNull
-    public static ThisPhone resolveThisPhone(Context context, @Nullable Device[] online) {
-        return resolveThisPhone(context, toRefs(online));
-    }
-
-    @NonNull
     public static ThisPhone resolveThisPhone(Context context, @NonNull List<DeviceRef> online) {
         synchronized (LOCK) {
             ThisPhone result = DeviceSelection.resolveThisPhone(
@@ -174,40 +169,6 @@ public final class PlaybackDevices {
     // endregion
 
     // region Selection checks
-
-    /**
-     * True if {@code device} is selected: this phone or a stored device. Uses only stored
-     * state (the saved phone identity), so prefer {@link #isSelected(Context, Device, Device[])}
-     * when the full device list is at hand.
-     */
-    public static boolean isSelected(Context context, @Nullable Device device) {
-        DeviceRef live = toRef(device);
-        if (live == null) return false;
-        synchronized (LOCK) {
-            List<DeviceRef> selected = getSelected(context);
-            boolean result = DeviceSelection.isSelected(live, selected, getThisPhone(context));
-            List<DeviceRef> single = Collections.singletonList(live);
-            if (DeviceSelection.refreshIds(selected, single)) setSelected(context, selected);
-            return result;
-        }
-    }
-
-    /**
-     * True if {@code device} is selected, resolving this phone from {@code online} (the
-     * result of getUsersAvailableDevices). Refreshes stored ids on name-only matches.
-     */
-    public static boolean isSelected(Context context, @Nullable Device device, @Nullable Device[] online) {
-        DeviceRef live = toRef(device);
-        if (live == null) return false;
-        List<DeviceRef> onlineRefs = toRefs(online);
-        synchronized (LOCK) {
-            ThisPhone phone = resolveThisPhone(context, onlineRefs);
-            DeviceRef thisPhone = phone.kind == ThisPhone.Kind.RESOLVED ? phone.device : getThisPhone(context);
-            List<DeviceRef> selected = getSelected(context);
-            if (DeviceSelection.refreshIds(selected, onlineRefs)) setSelected(context, selected);
-            return DeviceSelection.isSelected(live, selected, thisPhone);
-        }
-    }
 
     /**
      * Classifies {@code active} against the selected set, resolving this phone from

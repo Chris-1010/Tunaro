@@ -740,10 +740,6 @@ public class PlaybackManager {
 
     //#endregion
 
-    // Advance forward over Play History. Manual swipe-next and natural
-    // end-of-song share this one operation (ADR-0001): behind the Live Edge it
-    // replays history, at the Live Edge it consumes the queues, and at the end of
-    // the queue it follows the boundary policy (ADR-0002).
     //#region Play from Tunaro (device gate)
 
     // Every playback Tunaro starts (song tap, long-press, snippet, swipe-to-queue with
@@ -854,8 +850,12 @@ public class PlaybackManager {
         advance();
     }
 
-    // The queue-driven forward step, also used by the end-of-song auto-advance once the
-    // pre-advance device check has confirmed a selected device is playing.
+    // Advance forward over Play History. Manual swipe-next and natural
+    // end-of-song share this one operation (ADR-0001): behind the Live Edge it
+    // replays history, at the Live Edge it consumes the queues, and at the end of
+    // the queue it follows the boundary policy (ADR-0002).
+    // The end-of-song path runs it only after the pre-advance device check confirms a
+    // selected device is playing.
     private void advance() {
         if (isSnippetMode) stopSnippetPlayback();
         applyDecision(model.next(currentBoundaryMode()));
