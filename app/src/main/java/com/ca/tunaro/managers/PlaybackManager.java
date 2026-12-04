@@ -1539,9 +1539,16 @@ public class PlaybackManager {
     }
 
     // Re-anchor the local clock from a fresh player state. Returns false when no
-    // track is reported (transition or stop), leaving the clock untouched.
+    // track is reported (transition or stop), leaving the clock untouched. A reading
+    // that shows a different track or play state is also skipped: those transitions
+    // belong to processPlayerState, whose end-of-song rules compare them against the
+    // clock, and re-anchoring here first would hide a natural end from them.
     private boolean applyPositionReading(PlayerState playerState) {
         if (playerState == null || playerState.track == null) return false;
+        if (currentSong == null || !playerState.track.uri.equals(currentSong.getUri())
+                || playerState.isPaused == isPlaying) {
+            return false;
+        }
         currentPositionMs = playerState.playbackPosition;
         durationMs = playerState.track.duration;
         clock.sync(currentPositionMs, durationMs, !playerState.isPaused,
