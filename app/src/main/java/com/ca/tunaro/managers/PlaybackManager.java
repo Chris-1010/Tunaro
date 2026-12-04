@@ -25,7 +25,10 @@ import com.spotify.android.appremote.api.ConnectionParams;
 import com.spotify.android.appremote.api.Connector;
 import com.spotify.android.appremote.api.SpotifyAppRemote;
 import com.spotify.android.appremote.api.error.UserNotAuthorizedException;
+import com.spotify.protocol.client.CallResult;
+import com.spotify.protocol.types.Empty;
 import com.spotify.protocol.types.PlayerState;
+import com.spotify.protocol.types.Repeat;
 import com.spotify.protocol.types.Track;
 
 import java.util.List;
@@ -82,9 +85,13 @@ public class PlaybackManager {
             positionHandler.postDelayed(this, UI_TICK_MS);
         }
     };
-    // One-shot timer that takes a fresh position reading shortly before the end
-    // of the song to drive auto-advance. Runs whether or not the UI is visible.
-    private final Runnable endOfSongCheckRunnable = this::checkEndOfSong;
+    // One-shot timer that runs the authoritative device check in the last
+    // DEVICE_CHECK_LEAD_MS of a song, so the end-of-song decision can act on a cached
+    // answer. Runs whether or not the UI is visible.
+    private final Runnable endDeviceCheckRunnable = this::checkDeviceBeforeEnd;
+    // URI whose pre-end device check has run; cleared once the clock is clear of the end
+    // again (a seek back, a repeat) so the check can run again.
+    private String endCheckedUri = null;
     private boolean isTrackingPosition = false;
 
     // Track Listening
@@ -110,29 +117,27 @@ public class PlaybackManager {
     // per real track change regardless of optimistic currentSong updates.
     private String lastRecordedUri = null;
     // URI of the track Tunaro last asked Spotify to play (after the device gate), so the
-    // recorder can add it to Play History without waiting for a device check.
+    // recorder can add it to Play History without waiting for a device check. Consumed
+    // by the recorder once that track arrives.
     private String tunaroStartedUri = null;
-    // Guard: only fire an auto-advance once per song-end
-    private boolean queueAdvancePending = false;
-    // The delayed end-of-song advance, held so a manual transition or disconnect can drop it
-    // instead of letting it fire a second skip.
-    private final Runnable autoAdvanceRunnable = this::advance;
-    // Bumped whenever a pending advance is cancelled, so an in-flight pre-advance device
-    // check can tell its advance was dropped while it waited for the Web API.
-    private int advanceGeneration = 0;
-    // URI of the track whose end-of-song intercept was skipped because a non-selected
-    // device was playing; stops the end check re-querying the device for the same song.
-    private String dormantEndUri = null;
-    // Timestamp of last advance — suppress end-of-song check for 3s after an advance
-    // to avoid Spotify returning stale position data for the newly-started track.
-    private long lastAdvanceTimeMs = 0;
+    // URI of the track Tunaro last asked Spotify to play, kept after it arrives. A current
+    // track with any other URI came from a Spotify context (or autoplay), not from Tunaro.
+    private String lastTunaroPlayedUri = null;
+    // When Tunaro last started a transition (elapsedRealtime). End-of-song signals are
+    // ignored for ADVANCE_GRACE_MS afterwards: Spotify can report stale state for the old
+    // track while the new one loads, which would otherwise advance a second time.
+    private long lastAdvanceTimeMs = -PlaybackClock.ADVANCE_GRACE_MS;
+    // When Tunaro last asked Spotify to pause (elapsedRealtime). A paused state within
+    // PAUSE_ECHO_MS of it is Tunaro's own pause (pause button, snippet stop), never a
+    // natural end.
+    private static final long PAUSE_ECHO_MS = 3000;
+    private long tunaroPauseAtMs = -PAUSE_ECHO_MS;
 
     //#region Selected-device gating (docs/plans/playback-devices.md §3-4)
     // While a non-selected Spotify Connect device is the active one, the queue is dormant:
     // nothing is popped, end-of-song is not intercepted and Play History is not appended.
     // Starts active; a failed or inconclusive check keeps the last known answer.
     private static final long DEVICE_UI_CHECK_INTERVAL_MS = 5000;
-    private static final long PRE_ADVANCE_CHECK_TIMEOUT_MS = 2500;
     private boolean queueDormant = false;
     private Boolean lastKnownDormant = null;
     private String activeDeviceName = null;
@@ -386,11 +391,18 @@ public class PlaybackManager {
                 artistNames[i] = remoteTrack.artists.get(i).name;
             }
 
+            // Snapshot the previous state before this one replaces it: the end-of-song
+            // rules compare the new state against where the local clock had got to.
+            final long now = SystemClock.elapsedRealtime();
+            final long clockRemaining = clock.remainingAt(now);
+            final boolean clockNearEnd = PlaybackClock.isNearEnd(clockRemaining, clock.getDurationMs());
+            final String previousUri = currentSong != null ? currentSong.getUri() : null;
+            final boolean wasPlayingBefore = isPlaying;
+
             boolean trackChanged = false;
             if (currentSong == null || !remoteTrack.uri.equals(currentSong.getUri())) {
                 currentSong = createSongModelFromRemoteTrack(remoteTrack, remoteTrack.uri, artistNames);
                 trackChanged = true;
-                dormantEndUri = null;
                 if (applicationContext != null) {
                     final SongModel songToStore = currentSong;
                     final DatabaseHelper db = DatabaseHelper.getInstance(applicationContext);
@@ -408,6 +420,33 @@ public class PlaybackManager {
             // Only plays on a selected device join Play History. A track Tunaro itself
             // started passed the device gate, so it records at once (navigation relies on
             // the cursor moving promptly); any other change waits for the device check.
+            // End of song (docs/plans/playback-devices.md §7, §9). Spotify is never cut
+            // short; Tunaro acts only once the song has run out, on one of two signals:
+            //  - natural end: the same track pauses at its end without Tunaro asking;
+            //  - Spotify moved on: a track Tunaro started reached its end and Spotify
+            //    (autoplay) began another one of its own.
+            // A track from a Spotify context gets the first rule only, so the context
+            // keeps playing until it runs out.
+            boolean endedNaturally = false;
+            boolean spotifyMovedOn = false;
+            if (!trackChanged && playerState.isPaused && wasPlayingBefore) {
+                endedNaturally = PlaybackClock.looksLikeNaturalEnd(
+                        playerState.playbackPosition, remoteTrack.duration, clockRemaining)
+                        && now - tunaroPauseAtMs > PAUSE_ECHO_MS;
+                if (endedNaturally) {
+                    Log.i(TAG, "natural end: pos=" + playerState.playbackPosition
+                            + ", dur=" + remoteTrack.duration + ", clockRemaining=" + clockRemaining
+                            + ", from " + (remoteTrack.uri.equals(lastTunaroPlayedUri) ? "Tunaro" : "Spotify context"));
+                }
+            } else if (trackChanged && clockNearEnd && previousUri != null
+                    && previousUri.equals(lastTunaroPlayedUri)
+                    && !remoteTrack.uri.equals(tunaroStartedUri)) {
+                spotifyMovedOn = true;
+                Log.i(TAG, "natural end (Spotify moved on): clockRemaining=" + clockRemaining
+                        + ", Spotify started '" + remoteTrack.name + "'");
+            }
+            boolean takeOver = (endedNaturally || spotifyMovedOn) && shouldAdvanceAtEnd(now);
+
             boolean deviceChecked = false;
             if (!remoteTrack.uri.equals(lastRecordedUri)) {
                 final String uri = remoteTrack.uri;
@@ -417,7 +456,11 @@ public class PlaybackManager {
                 final SongModel confirmed = currentSong;
                 boolean fromTunaro = uri.equals(tunaroStartedUri);
                 tunaroStartedUri = null;
-                if (fromTunaro) {
+                if (takeOver) {
+                    // The track Spotify slipped in is replaced at once; keep it out of
+                    // Play History.
+                    Log.d(TAG, "Not adding '" + confirmed.getName() + "' to Play History: replaced by the Tunaro queue");
+                } else if (fromTunaro) {
                     model.onTrackConfirmed(confirmed, reason);
                 } else {
                     deviceChecked = true;
@@ -440,9 +483,8 @@ public class PlaybackManager {
             // is a third of the track duration, so it must reflect the new track.
             currentPositionMs = playerState.playbackPosition;
             durationMs = remoteTrack.duration;
-            clock.sync(currentPositionMs, durationMs, !playerState.isPaused,
-                    SystemClock.elapsedRealtime());
-            scheduleEndOfSongCheck();
+            clock.sync(currentPositionMs, durationMs, !playerState.isPaused, now);
+            scheduleEndDeviceCheck();
 
             handleListenTracking(currentSong.getId(), !playerState.isPaused);
 
@@ -475,6 +517,11 @@ public class PlaybackManager {
             } else if (!isPlaying && isTrackingPosition) {
                 stopPositionTracking();
             }
+
+            // Last, once this state is fully applied: hand over to the Tunaro queue.
+            if (takeOver) {
+                advance();
+            }
         } else {
             // No track reported. This happens transiently during track transitions
             // (manual switch or queue auto-advance) as well as on a genuine stop.
@@ -484,8 +531,14 @@ public class PlaybackManager {
             // changes when a real track arrives to replace the current one.
             //
             // Tracking, however, should stop — there is no live track to poll.
+            if (PlaybackClock.isNearEnd(clock.remainingAt(SystemClock.elapsedRealtime()),
+                    clock.getDurationMs())) {
+                // Logged only: a null track is also reported mid-transition, so it is not
+                // treated as an end. Shows on device whether Spotify ends this way.
+                Log.d(TAG, "null track reported near the end of the song (not treated as an end)");
+            }
             stopListenTracking();
-            cancelEndOfSongCheck();
+            cancelEndDeviceCheck();
             clock.sync(clock.positionAt(SystemClock.elapsedRealtime()), durationMs, false,
                     SystemClock.elapsedRealtime());
 
@@ -545,7 +598,7 @@ public class PlaybackManager {
     // Start a song on Spotify via App Remote, on whichever device is active.
     private void playOnSpotify(SongModel song) {
         if (spotifyAppRemote != null && isConnected) {
-            tunaroStartedUri = song.getUri();
+            markTunaroStart(song.getUri());
             // Starting a normal song leaves any active snippet: tear down snippet
             // state so listen-tracking, auto-advance and seekbar seeking all resume.
             if (isSnippetPlaying || isSnippetMode) {
@@ -555,7 +608,6 @@ public class PlaybackManager {
                     .setResultCallback(empty -> {
                         currentSong = song;
                         isPlaying = true;
-                        queueAdvancePending = false;
                         notifyPlaybackStateChanged();
                         Log.i(TAG, "Now playing: " + song.getName() + " by " + String.join(", ", song.getArtist()));
                     })
@@ -564,6 +616,24 @@ public class PlaybackManager {
                         if (song.getUri().equals(tunaroStartedUri)) tunaroStartedUri = null;
                     });
         }
+    }
+
+    // Record that Tunaro is starting {@code uri}, and turn Spotify's repeat off so the song
+    // stops at its end instead of looping (§7). Repeat is only forced here, at the start:
+    // if the user turns it back on mid-song, the track loops and the queue waits.
+    private void markTunaroStart(String uri) {
+        tunaroStartedUri = uri;
+        lastTunaroPlayedUri = uri;
+        lastAdvanceTimeMs = SystemClock.elapsedRealtime();
+        spotifyAppRemote.getPlayerApi().setRepeat(Repeat.OFF)
+                .setErrorCallback(e -> Log.w(TAG, "Couldn't turn Spotify repeat off", e));
+    }
+
+    // Ask Spotify to pause on Tunaro's behalf. Stamped so the resulting paused state is
+    // never mistaken for the song ending naturally.
+    private CallResult<Empty> pauseFromTunaro() {
+        tunaroPauseAtMs = SystemClock.elapsedRealtime();
+        return spotifyAppRemote.getPlayerApi().pause();
     }
 
     // Seed the secondary (playlist) queue from a tapped position and start
@@ -579,7 +649,6 @@ public class PlaybackManager {
             SongModel start = model.seedSecondary(songs, startIndex);
             if (start == null) {
                 Log.w(TAG, "playQueue: No playable songs in queue");
-                queueAdvancePending = false;
                 return;
             }
 
@@ -599,7 +668,6 @@ public class PlaybackManager {
 
     public void clearQueue() {
         model.clearQueue();
-        queueAdvancePending = false;
     }
 
     // Add a song to the primary (explicit) queue. With nothing playing, start it
@@ -652,7 +720,7 @@ public class PlaybackManager {
         if (spotifyAppRemote != null && isConnected) {
             maybeCheckDevice();
             if (isPlaying) {
-                spotifyAppRemote.getPlayerApi().pause()
+                pauseFromTunaro()
                         .setResultCallback(empty -> {
                             isPlaying = false;
                             // Hold the end-timer once the pause has actually taken effect,
@@ -730,7 +798,6 @@ public class PlaybackManager {
                 || (dormant && deviceName != null && !deviceName.equals(activeDeviceName));
         queueDormant = dormant;
         activeDeviceName = deviceName;
-        if (!dormant) dormantEndUri = null;
         if (!changed) return;
         Log.i(TAG, "Queue " + (dormant ? "dormant (playing on " + deviceName + ")" : "active"));
         for (PlaybackListener listener : listeners) {
@@ -843,19 +910,17 @@ public class PlaybackManager {
         if (queueDormant) {
             if (isSnippetMode) stopSnippetPlayback();
             Log.i(TAG, "nav: queue dormant, Spotify skipNext on " + activeDeviceName);
-            cancelPendingAdvance();
             skipToNextOnSpotify();
             return;
         }
         advance();
     }
 
-    // Advance forward over Play History. Manual swipe-next and natural
-    // end-of-song share this one operation (ADR-0001): behind the Live Edge it
-    // replays history, at the Live Edge it consumes the queues, and at the end of
-    // the queue it follows the boundary policy (ADR-0002).
-    // The end-of-song path runs it only after the pre-advance device check confirms a
-    // selected device is playing.
+    // Advance forward over Play History. Manual swipe-next and the natural end of a
+    // song share this one operation (ADR-0001): behind the Live Edge it replays
+    // history, at the Live Edge it consumes the queues, and at the end of the queue
+    // it follows the boundary policy. The end-of-song path runs it only when the
+    // cached device check says a selected device is playing and a next song exists.
     private void advance() {
         if (isSnippetMode) stopSnippetPlayback();
         applyDecision(model.next(currentBoundaryMode()));
@@ -867,7 +932,6 @@ public class PlaybackManager {
         if (isSnippetMode) stopSnippetPlayback();
         if (queueDormant) {
             Log.i(TAG, "nav: queue dormant, Spotify skipPrevious on " + activeDeviceName);
-            cancelPendingAdvance();
             if (spotifyAppRemote != null && isConnected) {
                 spotifyAppRemote.getPlayerApi().skipPrevious();
             }
@@ -903,11 +967,10 @@ public class PlaybackManager {
     }
 
     // Translate a navigation decision into the matching Spotify action. Every
-    // transition arms the end-of-song grace window and clears any stale pending
-    // auto-advance so the position poller can't double-fire mid-transition.
+    // transition arms the end-of-song grace window, so stale state for the old track
+    // can't trigger a second advance mid-transition.
     private void applyDecision(PlaybackModel.NavDecision<SongModel> decision) {
-        lastAdvanceTimeMs = System.currentTimeMillis();
-        cancelPendingAdvance();
+        lastAdvanceTimeMs = SystemClock.elapsedRealtime();
         switch (decision.action) {
             case PLAY:
                 pendingReason = decision.reason;
@@ -932,7 +995,6 @@ public class PlaybackManager {
     // Play a brand-new selection: tag it FRESH so the centralized recorder
     // appends it at the Live Edge (truncating any forward history).
     private void playFresh(SongModel song) {
-        cancelPendingAdvance();
         pendingReason = PlaybackModel.PlayReason.FRESH;
         playOnSpotify(song);
     }
@@ -945,7 +1007,7 @@ public class PlaybackManager {
 
     private void pauseAtBoundary() {
         if (spotifyAppRemote != null && isConnected) {
-            spotifyAppRemote.getPlayerApi().pause()
+            pauseFromTunaro()
                     .setResultCallback(empty -> {
                         isPlaying = false;
                         notifyPlaybackStateChanged();
@@ -1142,12 +1204,12 @@ public class PlaybackManager {
             stopSnippetPlayback();
             return;
         }
-        tunaroStartedUri = uri;
+        markTunaroStart(uri);
         spotifyAppRemote.getPlayerApi().play(uri)
                 .setResultCallback(empty -> {
                     // Add delay to ensure song loads
                     new Handler(Looper.getMainLooper()).postDelayed(() ->
-                            spotifyAppRemote.getPlayerApi().pause()
+                            pauseFromTunaro()
                                     .setResultCallback(pauseResult ->
                                             new Handler(Looper.getMainLooper()).postDelayed(() ->
                                                     seekToSnippetStart(snippet), 100)), 100);
@@ -1240,7 +1302,7 @@ public class PlaybackManager {
             case STOP:
             default:
                 if (spotifyAppRemote != null && spotifyAppRemote.isConnected()) {
-                    spotifyAppRemote.getPlayerApi().pause();
+                    pauseFromTunaro();
                 }
                 stopSnippetPlayback();
                 break;
@@ -1313,7 +1375,7 @@ public class PlaybackManager {
     public void pauseSnippet() {
         cancelCurrentSnippetTimer();
         if (spotifyAppRemote != null && isConnected) {
-            spotifyAppRemote.getPlayerApi().pause()
+            pauseFromTunaro()
                     .setResultCallback(empty -> {
                         isPlaying = false;
                         notifyPlaybackStateChanged();
@@ -1392,7 +1454,7 @@ public class PlaybackManager {
             spotifyAppRemote.getPlayerApi().getPlayerState()
                     .setResultCallback(playerState -> {
                         if (applyPositionReading(playerState)) {
-                            scheduleEndOfSongCheck();
+                            scheduleEndDeviceCheck();
                         }
                     });
         }
@@ -1409,90 +1471,58 @@ public class PlaybackManager {
         return true;
     }
 
-    // Arm the one-shot end-of-song check from the interpolated clock.
-    private void scheduleEndOfSongCheck() {
-        positionHandler.removeCallbacks(endOfSongCheckRunnable);
-        long delay = PlaybackClock.endCheckDelay(
-                clock.remainingAt(SystemClock.elapsedRealtime()), clock.isPlaying(), durationMs);
+    // Arm the one-shot pre-end device check from the interpolated clock.
+    private void scheduleEndDeviceCheck() {
+        positionHandler.removeCallbacks(endDeviceCheckRunnable);
+        long remaining = clock.remainingAt(SystemClock.elapsedRealtime());
+        if (remaining > PlaybackClock.DEVICE_CHECK_LEAD_MS) {
+            endCheckedUri = null;
+        }
+        long delay = PlaybackClock.deviceCheckDelay(remaining, clock.isPlaying(), durationMs);
         if (delay >= 0) {
-            positionHandler.postDelayed(endOfSongCheckRunnable, delay);
+            positionHandler.postDelayed(endDeviceCheckRunnable, delay);
         }
     }
 
-    private void cancelEndOfSongCheck() {
-        positionHandler.removeCallbacks(endOfSongCheckRunnable);
+    private void cancelEndDeviceCheck() {
+        positionHandler.removeCallbacks(endDeviceCheckRunnable);
     }
 
-    private void cancelPendingAdvance() {
-        positionHandler.removeCallbacks(autoAdvanceRunnable);
-        queueAdvancePending = false;
-        advanceGeneration++;
+    // Authoritative device check in the last DEVICE_CHECK_LEAD_MS of a song (§8), once per
+    // song. Refreshes the cached dormant flag that the end-of-song decision acts on, so
+    // no Web API call sits in the gap between songs. The throttled check on player-state
+    // events keeps the cache current after this, covering a transfer in the final seconds.
+    private void checkDeviceBeforeEnd() {
+        String uri = currentSong != null ? currentSong.getUri() : null;
+        if (uri == null || uri.equals(endCheckedUri)) return;
+        endCheckedUri = uri;
+        Log.d(TAG, "pre-end device check for '" + currentSong.getName() + "'");
+        checkDevice(null);
     }
 
-    // End-of-song auto-advance: within END_LEAD_MS of the end, wait briefly so the
-    // advance lands close to the real finish without cutting it off. Intercept when
-    // there is a real next song, or — in Stop mode — to pause at the boundary
-    // before Spotify autoplay bleeds in. In Recommendations mode the boundary is
-    // left to Spotify autoplay (ADR-0002), so no interception is needed.
-    private void checkEndOfSong() {
-        if (spotifyAppRemote == null || !isConnected) return;
-        spotifyAppRemote.getPlayerApi().getPlayerState()
-                .setResultCallback(playerState -> {
-                    if (!applyPositionReading(playerState)) return;
-                    boolean shouldIntercept = model.hasNextSong()
-                            || currentBoundaryMode() == PlaybackModel.BoundaryMode.STOP;
-                    String uri = currentSong != null ? currentSong.getUri() : null;
-                    boolean suppressed = uri != null && uri.equals(dormantEndUri);
-                    boolean eligible = shouldIntercept && !isSnippetMode && !queueAdvancePending
-                            && !suppressed;
-                    long sinceAdvance = System.currentTimeMillis() - lastAdvanceTimeMs;
-                    long remaining = durationMs - currentPositionMs;
-                    long decision = PlaybackClock.decideEndOfSong(remaining,
-                            !playerState.isPaused, durationMs, eligible, sinceAdvance);
-                    positionHandler.removeCallbacks(endOfSongCheckRunnable);
-                    if (decision == PlaybackClock.END_ADVANCE) {
-                        Log.d(TAG, "checkEndOfSong: Caught end of song at " + remaining + "ms remaining. Checking device before advancing.");
-                        queueAdvancePending = true;
-                        positionHandler.removeCallbacks(autoAdvanceRunnable);
-                        confirmDeviceThenAdvance(uri);
-                    } else if (decision > 0) {
-                        positionHandler.postDelayed(endOfSongCheckRunnable, decision);
-                    }
-                });
-    }
-
-    // Authoritative pre-advance check: the queue only pops (or Stop mode only pauses) when a
-    // selected device is playing. The advance still lands ADVANCE_DELAY_MS after the end
-    // was caught, less however long the check took. A manual transition or disconnect in
-    // the meantime bumps advanceGeneration and drops this advance.
-    private void confirmDeviceThenAdvance(@Nullable String uri) {
-        final int generation = advanceGeneration;
-        final long startedAt = SystemClock.elapsedRealtime();
-        final boolean[] decided = {false};
-        Consumer<Boolean> decide = dormant -> {
-            if (decided[0]) return;
-            decided[0] = true;
-            if (generation != advanceGeneration || !queueAdvancePending) return;
-            if (dormant) {
-                Log.i(TAG, "checkEndOfSong: non-selected device playing, leaving the end to Spotify");
-                queueAdvancePending = false;
-                dormantEndUri = uri;
-                return;
-            }
-            long waited = SystemClock.elapsedRealtime() - startedAt;
-            positionHandler.removeCallbacks(autoAdvanceRunnable);
-            positionHandler.postDelayed(autoAdvanceRunnable,
-                    Math.max(0, PlaybackClock.ADVANCE_DELAY_MS - waited));
-        };
-        // A check that hangs must not leave queueAdvancePending stuck: after the timeout,
-        // decide on the last known state (else active), as for a failed check.
-        positionHandler.postDelayed(() -> {
-            if (!decided[0]) {
-                Log.w(TAG, "checkEndOfSong: device check timed out, using last known state");
-                decide.accept(DeviceSelection.isDormant(null, lastKnownDormant));
-            }
-        }, PRE_ADVANCE_CHECK_TIMEOUT_MS);
-        checkDevice(decide);
+    // Whether a detected song end should pop the Tunaro queue: only while it is active (a
+    // selected device, per the cached check), outside snippet playback and the grace window
+    // after a transition Tunaro started, and when there is a next song to play. With no
+    // next song the end is left to Spotify (Autoplay decides).
+    private boolean shouldAdvanceAtEnd(long now) {
+        if (isSnippetMode || isSnippetPlaying) {
+            Log.i(TAG, "natural end: snippet playing, ignoring");
+            return false;
+        }
+        if (now - lastAdvanceTimeMs < PlaybackClock.ADVANCE_GRACE_MS) {
+            Log.i(TAG, "natural end: within the grace window of a transition, ignoring");
+            return false;
+        }
+        if (queueDormant) {
+            Log.i(TAG, "natural end: queue dormant (playing on " + activeDeviceName + "), leaving it to Spotify");
+            return false;
+        }
+        if (model.peekNext() == null) {
+            Log.i(TAG, "natural end: no next song in the Tunaro queue, leaving it to Spotify");
+            return false;
+        }
+        Log.i(TAG, "natural end: advancing the Tunaro queue");
+        return true;
     }
 
     public void seekTo(long positionMs) {
@@ -1502,7 +1532,7 @@ public class PlaybackManager {
             // pre-seek position before Spotify reports the new one.
             currentPositionMs = positionMs;
             clock.sync(positionMs, durationMs, isPlaying, SystemClock.elapsedRealtime());
-            scheduleEndOfSongCheck();
+            scheduleEndDeviceCheck();
         }
     }
 
@@ -1621,8 +1651,7 @@ public class PlaybackManager {
     public void disconnect() {
         stopPlaybackSession();
         stopPositionTracking();
-        cancelEndOfSongCheck();
-        cancelPendingAdvance();
+        cancelEndDeviceCheck();
         stopListenTracking();
         cancelCurrentSnippetTimer();
         cancelConnectTimeout();
