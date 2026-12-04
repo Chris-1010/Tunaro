@@ -258,39 +258,13 @@
                 android:textSize="@dimen/text_title"
                 android:textStyle="bold" />
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="@dimen/space_lg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Stop at end of queue"
-                        android:textColor="@color/text_primary"
-                        android:textSize="@dimen/text_body" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Off: keep playing recommendations. On: pause when the queue runs out."
-                        android:textColor="@color/text_primary"
-                        android:textSize="@dimen/text_body_small" />
-                </LinearLayout>
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/stop_at_queue_end_switch"
-                    android:layout_width="50dp"
-                    android:layout_height="50dp" />
-            </LinearLayout>
+                android:text="@string/end_of_queue_autoplay_note"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body_small" />
 
             <!--#endregion-->
 

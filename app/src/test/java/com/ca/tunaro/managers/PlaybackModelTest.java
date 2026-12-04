@@ -8,7 +8,6 @@ import static org.junit.Assert.assertTrue;
 
 import com.ca.tunaro.managers.PlaybackModel.Action;
 import com.ca.tunaro.managers.PlaybackModel.AddResult;
-import com.ca.tunaro.managers.PlaybackModel.BoundaryMode;
 import com.ca.tunaro.managers.PlaybackModel.NavDecision;
 import com.ca.tunaro.managers.PlaybackModel.PlayReason;
 import com.ca.tunaro.models.Playable;
@@ -80,7 +79,7 @@ public class PlaybackModelTest {
         model.onTrackConfirmed(b, PlayReason.FRESH);
         model.previous();
 
-        NavDecision<Song> decision = model.next(BoundaryMode.RECOMMENDATIONS);
+        NavDecision<Song> decision = model.next();
 
         assertEquals(Action.PLAY, decision.action);
         assertSame(b, decision.song);
@@ -108,7 +107,7 @@ public class PlaybackModelTest {
         model.onTrackConfirmed(a, PlayReason.FRESH);
         model.addToQueue(b);
 
-        NavDecision<Song> decision = model.next(BoundaryMode.RECOMMENDATIONS);
+        NavDecision<Song> decision = model.next();
 
         assertEquals(Action.PLAY, decision.action);
         assertSame(b, decision.song);
@@ -124,7 +123,7 @@ public class PlaybackModelTest {
         model.seedSecondary(Arrays.asList(a, b, c), 0);
         model.onTrackConfirmed(a, PlayReason.FRESH);
 
-        NavDecision<Song> decision = model.next(BoundaryMode.RECOMMENDATIONS);
+        NavDecision<Song> decision = model.next();
 
         assertEquals(Action.PLAY, decision.action);
         assertSame(b, decision.song);
@@ -142,7 +141,7 @@ public class PlaybackModelTest {
         model.onTrackConfirmed(a, PlayReason.FRESH);
         model.addToQueue(x);
 
-        NavDecision<Song> decision = model.next(BoundaryMode.RECOMMENDATIONS);
+        NavDecision<Song> decision = model.next();
 
         assertSame(x, decision.song);
         assertEquals(PlayReason.FRESH, decision.reason);
@@ -154,19 +153,9 @@ public class PlaybackModelTest {
         PlaybackModel<Song> model = new PlaybackModel<>();
         model.onTrackConfirmed(song("a"), PlayReason.FRESH);
 
-        NavDecision<Song> decision = model.next(BoundaryMode.RECOMMENDATIONS);
+        NavDecision<Song> decision = model.next();
 
         assertEquals(Action.SKIP_TO_NEXT, decision.action);
-    }
-
-    @Test
-    public void nextAtBoundaryInStopModePauses() {
-        PlaybackModel<Song> model = new PlaybackModel<>();
-        model.onTrackConfirmed(song("a"), PlayReason.FRESH);
-
-        NavDecision<Song> decision = model.next(BoundaryMode.STOP);
-
-        assertEquals(Action.PAUSE, decision.action);
     }
 
     @Test
@@ -237,20 +226,21 @@ public class PlaybackModelTest {
     }
 
     @Test
-    public void hasNextReflectsReplayQueueAndBoundaryMode() {
+    public void peekNextReflectsReplayAndQueueButNotSpotifysPick() {
         PlaybackModel<Song> model = new PlaybackModel<>();
+        Song b = song("b");
         model.onTrackConfirmed(song("a"), PlayReason.FRESH);
-        model.onTrackConfirmed(song("b"), PlayReason.FRESH);
+        model.onTrackConfirmed(b, PlayReason.FRESH);
         model.previous();
-        // Behind the Live Edge: a replay is always available.
-        assertTrue(model.hasNext(BoundaryMode.STOP));
+        // Behind the Live Edge: the next history entry.
+        assertSame(b, model.peekNext());
 
-        model.next(BoundaryMode.STOP); // back to Live Edge, empty queues
-        assertFalse(model.hasNext(BoundaryMode.STOP));
-        assertTrue(model.hasNext(BoundaryMode.RECOMMENDATIONS));
+        model.next(); // back to Live Edge, empty queues: Spotify picks, unknown here
+        assertNull(model.peekNext());
 
-        model.addToQueue(song("c"));
-        assertTrue(model.hasNext(BoundaryMode.STOP));
+        Song c = song("c");
+        model.addToQueue(c);
+        assertSame(c, model.peekNext());
     }
 
     @Test
@@ -405,7 +395,7 @@ public class PlaybackModelTest {
         assertSame(b, model.peekNext());
         // Non-destructive: a repeat peek and the eventual next() still yield b.
         assertSame(b, model.peekNext());
-        assertSame(b, model.next(BoundaryMode.RECOMMENDATIONS).song);
+        assertSame(b, model.next().song);
     }
 
     @Test
@@ -438,8 +428,7 @@ public class PlaybackModelTest {
         PlaybackModel<Song> model = new PlaybackModel<>();
         model.onTrackConfirmed(song("a"), PlayReason.FRESH);
 
-        // The incoming song is unknown at the boundary regardless of boundary
-        // mode; hasNext() decides whether the swipe may commit.
+        // At the boundary Spotify picks the incoming song, so it is unknown here.
         assertNull(model.peekNext());
     }
 
@@ -451,7 +440,7 @@ public class PlaybackModelTest {
         assertEquals(PlaybackModel.AddResult.ENQUEUED, model.addToQueue(a, false));
         assertTrue(model.isInQueue(a));
 
-        NavDecision<Song> decision = model.next(PlaybackModel.BoundaryMode.STOP);
+        NavDecision<Song> decision = model.next();
         assertEquals(Action.PLAY, decision.action);
         assertSame(a, decision.song);
     }

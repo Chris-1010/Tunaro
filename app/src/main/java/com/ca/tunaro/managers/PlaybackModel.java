@@ -33,24 +33,14 @@ public class PlaybackModel<T extends Playable> {
         REJECTED
     }
 
-    /** The end-of-queue boundary policy (ADR-0002). */
-    public enum BoundaryMode {
-        /** Delegate forward to Spotify autoplay / skipToNext at the boundary. */
-        RECOMMENDATIONS,
-        /** Pause at the boundary. */
-        STOP
-    }
-
     /** What the translator (PlaybackManager) should do in response to navigation. */
     public enum Action {
         /** Play {@link NavDecision#song} with {@link NavDecision#reason}. */
         PLAY,
         /** Restart the current song from the beginning (dead-end Previous). */
         SEEK_TO_START,
-        /** Delegate forward to Spotify (Recommendations boundary). */
-        SKIP_TO_NEXT,
-        /** Pause at the end of the queue (Stop boundary). */
-        PAUSE
+        /** Delegate forward to Spotify's own skipNext (end of the queue). */
+        SKIP_TO_NEXT
     }
 
     /** The outcome of a {@link #next} or {@link #previous} call. */
@@ -228,21 +218,6 @@ public class PlaybackModel<T extends Playable> {
     }
 
     /**
-     * Whether Next would advance to another track (used to rubber-band a dead-end
-     * swipe). Behind the Live Edge a replay is always available; at the Live Edge
-     * it depends on the queues, and on Recommendations mode delegating to Spotify.
-     */
-    public boolean hasNext(BoundaryMode mode) {
-        if (cursor < history.size() - 1) {
-            return true;
-        }
-        if (hasPlayableInQueues()) {
-            return true;
-        }
-        return mode == BoundaryMode.RECOMMENDATIONS;
-    }
-
-    /**
      * The song {@link #previous} would replay, without moving the cursor. Null at
      * the start of Play History (where Previous restarts the current song instead).
      * Used to render the carousel's incoming panel during a drag.
@@ -255,8 +230,7 @@ public class PlaybackModel<T extends Playable> {
      * The song {@link #next} would land on, without mutating the cursor or queues.
      * Mirrors {@code next()}'s search order (forward replay, then Primary, then
      * Secondary) but skips unplayables non-destructively. Null at the end of the
-     * queue, where the incoming track is unknown (Recommendations) or absent
-     * (Stop) — {@link #hasNext} decides whether the swipe may commit.
+     * queue, where Spotify picks the incoming track (unknown here).
      */
     public T peekNext() {
         if (cursor < history.size() - 1) {
@@ -305,9 +279,9 @@ public class PlaybackModel<T extends Playable> {
     /**
      * Advance one step. Behind the Live Edge this replays the next history entry
      * (non-destructive); at the Live Edge it consumes the queues (Primary before
-     * Secondary); at the end of the queue it returns the boundary action.
+     * Secondary); at the end of the queue it delegates to Spotify ({@link Action#SKIP_TO_NEXT}).
      */
-    public NavDecision<T> next(BoundaryMode mode) {
+    public NavDecision<T> next() {
         if (cursor < history.size() - 1) {
             cursor++;
             return NavDecision.play(history.get(cursor), PlayReason.REPLAY);
@@ -328,8 +302,8 @@ public class PlaybackModel<T extends Playable> {
             secondaryIndex = nextIndex;
             return NavDecision.play(secondaryQueue.get(secondaryIndex), PlayReason.FRESH);
         }
-        // End of queue: delegate forward to Spotify, or pause (ADR-0002).
-        return NavDecision.of(mode == BoundaryMode.STOP ? Action.PAUSE : Action.SKIP_TO_NEXT);
+        // End of queue: delegate forward to Spotify.
+        return NavDecision.of(Action.SKIP_TO_NEXT);
     }
 
     /**

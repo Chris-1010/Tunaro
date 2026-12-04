@@ -31,6 +31,8 @@ public final class PlaybackDevices {
     static final String KEY_THIS_PHONE = "this_phone_device";
     private static final String LEGACY_KEY_DEVICE_CHECK_ENABLED = "device_check_enabled";
     private static final String LEGACY_KEY_DEVICE_NAME = "device_name";
+    // The retired Stop/Recommendations end-of-queue switch (playback-devices.md §10).
+    private static final String LEGACY_KEY_STOP_AT_QUEUE_END = "stop_at_queue_end";
 
     private static final Object LOCK = new Object();
 
@@ -95,11 +97,15 @@ public final class PlaybackDevices {
         }
     }
 
-    /** Removes the prefs of the old single-device check. No migration is done. */
+    /**
+     * Removes the prefs of the old single-device check and of the retired end-of-queue
+     * switch. No migration is done.
+     */
     public static void clearLegacyPrefs(Context context) {
         prefs(context).edit()
                 .remove(LEGACY_KEY_DEVICE_CHECK_ENABLED)
                 .remove(LEGACY_KEY_DEVICE_NAME)
+                .remove(LEGACY_KEY_STOP_AT_QUEUE_END)
                 .apply();
     }
 

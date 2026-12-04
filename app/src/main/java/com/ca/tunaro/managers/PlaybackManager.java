@@ -919,11 +919,11 @@ public class PlaybackManager {
     // Advance forward over Play History. Manual swipe-next and the natural end of a
     // song share this one operation (ADR-0001): behind the Live Edge it replays
     // history, at the Live Edge it consumes the queues, and at the end of the queue
-    // it follows the boundary policy. The end-of-song path runs it only when the
+    // it delegates to Spotify's skipNext. The end-of-song path runs it only when the
     // cached device check says a selected device is playing and a next song exists.
     private void advance() {
         if (isSnippetMode) stopSnippetPlayback();
-        applyDecision(model.next(currentBoundaryMode()));
+        applyDecision(model.next());
     }
 
     // Move back over Play History (non-destructive); at the start, restart the
@@ -947,13 +947,6 @@ public class PlaybackManager {
         return queueDormant || model.hasPrevious();
     }
 
-    // Whether a left-swipe would advance to another track under the current
-    // boundary policy. False only in Stop mode at the end of the queue, where the
-    // carousel rubber-bands.
-    public boolean hasNext() {
-        return queueDormant || model.hasNext(currentBoundaryMode());
-    }
-
     // The song a right-swipe would land on, or null at the start of Play History.
     // Lets the carousel show the incoming panel before the commit.
     public SongModel peekPreviousSong() {
@@ -961,7 +954,7 @@ public class PlaybackManager {
     }
 
     // The song a left-swipe would land on, or null when the incoming track is
-    // unknown (end of queue in Recommendations mode → show a neutral placeholder).
+    // unknown (end of the Tunaro queue, where Spotify picks → show a neutral placeholder).
     public SongModel peekNextSong() {
         return queueDormant ? null : model.peekNext();
     }
@@ -982,12 +975,8 @@ public class PlaybackManager {
                 seekTo(0);
                 break;
             case SKIP_TO_NEXT:
-                Log.i(TAG, "nav: end of queue, delegating to Spotify (recommendations)");
+                Log.i(TAG, "nav: end of queue, delegating to Spotify skipNext");
                 skipToNextOnSpotify();
-                break;
-            case PAUSE:
-                Log.i(TAG, "nav: end of queue, pausing (stop mode)");
-                pauseAtBoundary();
                 break;
         }
     }
@@ -1003,27 +992,6 @@ public class PlaybackManager {
         if (spotifyAppRemote != null && isConnected) {
             spotifyAppRemote.getPlayerApi().skipNext();
         }
-    }
-
-    private void pauseAtBoundary() {
-        if (spotifyAppRemote != null && isConnected) {
-            pauseFromTunaro()
-                    .setResultCallback(empty -> {
-                        isPlaying = false;
-                        notifyPlaybackStateChanged();
-                    });
-        }
-    }
-
-    // The end-of-queue boundary policy, mirroring SettingsActivity's prefs file.
-    // Default = Recommendations (delegate forward to Spotify).
-    private PlaybackModel.BoundaryMode currentBoundaryMode() {
-        if (applicationContext != null
-                && applicationContext.getSharedPreferences("TunaroPrefs", Context.MODE_PRIVATE)
-                .getBoolean("stop_at_queue_end", false)) {
-            return PlaybackModel.BoundaryMode.STOP;
-        }
-        return PlaybackModel.BoundaryMode.RECOMMENDATIONS;
     }
 
     public List<SongModel> getHistory() {

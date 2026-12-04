@@ -392,7 +392,8 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselDragging = true;
         carouselDirection = direction;
         cancelPendingTrackAnimation();
-        boolean committable = direction > 0 ? playbackManager.hasPrevious() : playbackManager.hasNext();
+        // Next always commits: at the end of the Tunaro queue it delegates to Spotify.
+        boolean committable = direction < 0 || playbackManager.hasPrevious();
         carouselDeadEnd = !committable;
         removeIncomingPanel();
         if (!carouselDeadEnd) {
@@ -404,7 +405,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     }
 
     // Build the incoming neighbour panel off to the incoming side of the viewport.
-    // A null song (Recommendations past the end of the queue) renders a neutral
+    // A null song (Spotify picks past the end of the Tunaro queue) renders a neutral
     // placeholder that resolves when the real track change lands.
     private View createIncomingPanel(SongModel incoming, int direction) {
         View panel = LayoutInflater.from(this)
@@ -457,8 +458,8 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         carouselDragging = false;
 
         if (carouselDeadEnd) {
-            // No neighbour to reveal (start of history, or Stop mode at the end of
-            // the queue): rubber-band back with no action.
+            // No neighbour to reveal (start of history): rubber-band back with no
+            // action.
             springCurrentPanelHome();
             return;
         }
@@ -693,7 +694,7 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
                 return;
             }
 
-            // A placeholder commit (Recommendations past the end) resolves here when
+            // A placeholder commit (Spotify picks past the end of the queue) resolves here when
             // the real track change arrives: swap the parked current panel onto it.
             if (carouselAwaitingTrack && currentSong != null) {
                 carouselAwaitingTrack = false;
