@@ -26,9 +26,9 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginBottom="5dp"
-        android:ellipsize="marquee"
+        android:ellipsize="end"
+        android:gravity="end"
         android:includeFontPadding="false"
-        android:marqueeRepeatLimit="1"
         android:paddingStart="@dimen/space_sm"
         android:paddingEnd="@dimen/space_sm"
         android:singleLine="true"
@@ -38,7 +38,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        tools:text="Spotify has 3 songs lined up. Your Tunaro queue plays after these."
+        tools:text="Spotify has 3 songs lined up to play first"
         tools:visibility="visible" />
 
     <FrameLayout

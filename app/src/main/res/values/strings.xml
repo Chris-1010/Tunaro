@@ -107,12 +107,11 @@
     <string name="cd_play_pause">Play or pause</string>
     <string name="cd_device_warning">Queue paused: playing on another device. Tap for details</string>
     <plurals name="spotify_upcoming_count">
-        <item quantity="one">Spotify has %d song lined up.</item>
-        <item quantity="other">Spotify has %d songs lined up.</item>
+        <item quantity="one">Spotify has %d song lined up to play first</item>
+        <item quantity="other">Spotify has %d songs lined up to play first</item>
     </plurals>
-    <string name="spotify_upcoming_many">Spotify has %d+ songs lined up.</string>
-    <string name="spotify_upcoming_context">Spotify is playing through \'%1$s\'.</string>
-    <string name="spotify_upcoming_suffix">%1$s Your Tunaro queue plays after these. Tap a song to take over now.</string>
+    <string name="spotify_upcoming_many">Spotify has %d+ songs lined up to play first</string>
+    <string name="spotify_upcoming_context">Spotify is playing through \'%1$s\'</string>
     <string name="queue_dormant_message">Playing on %1$s: queue paused until a selected device plays</string>
     <string name="queue_dormant_unknown_device">another device</string>
     <string name="cd_in_library">Added to library</string>

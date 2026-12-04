@@ -1007,26 +1007,22 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         if (spotifyUpcomingLine == null) return;
         runOnUiThread(() -> {
             if (upcoming == null) {
-                spotifyUpcomingLine.setSelected(false);
                 spotifyUpcomingLine.setVisibility(View.GONE);
                 return;
             }
-            String headline;
+            String text;
             if (!upcoming.capped) {
-                headline = getResources().getQuantityString(
+                text = getResources().getQuantityString(
                         R.plurals.spotify_upcoming_count, upcoming.count, upcoming.count);
             } else if (upcoming.contextName != null && !upcoming.contextName.trim().isEmpty()) {
-                headline = getString(R.string.spotify_upcoming_context, upcoming.contextName);
+                text = getString(R.string.spotify_upcoming_context, upcoming.contextName);
             } else {
-                headline = getString(R.string.spotify_upcoming_many, upcoming.count);
+                text = getString(R.string.spotify_upcoming_many, upcoming.count);
             }
-            String text = getString(R.string.spotify_upcoming_suffix, headline);
             if (!text.contentEquals(spotifyUpcomingLine.getText())
                     || spotifyUpcomingLine.getVisibility() != View.VISIBLE) {
                 spotifyUpcomingLine.setText(text);
                 spotifyUpcomingLine.setVisibility(View.VISIBLE);
-                // Selection starts the one-shot marquee so the whole line can be read.
-                spotifyUpcomingLine.setSelected(true);
             }
         });
     }
