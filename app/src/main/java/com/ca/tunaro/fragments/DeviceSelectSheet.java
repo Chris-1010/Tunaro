@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat;
 
 import com.ca.tunaro.R;
 import com.ca.tunaro.activites.MainActivity;
+import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.utils.DeviceSelection;
 import com.ca.tunaro.utils.DeviceSelection.DeviceRef;
 import com.ca.tunaro.utils.DeviceSelection.ThisPhone;
@@ -189,6 +190,9 @@ public class DeviceSelectSheet extends BottomSheetDialogFragment {
             if (row.checkBox.isChecked()) selected.add(new DeviceRef(row.device.id, row.device.name));
         }
         PlaybackDevices.setSelected(requireContext(), selected);
+        // Re-classify the active device now, so ticking or unticking it wakes or parks the
+        // queue without waiting for the next player-state check.
+        PlaybackManager.getInstance().refreshDeviceState();
         if (getActivity() instanceof OnDevicesSavedListener) {
             ((OnDevicesSavedListener) getActivity()).onDevicesSaved(resolvedPhone);
         }
