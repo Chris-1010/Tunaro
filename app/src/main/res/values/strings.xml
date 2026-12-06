@@ -126,4 +126,5 @@
     <string name="cd_search">Search</string>
     <string name="cd_delete_snippet">Delete snippet</string>
     <string name="end_of_queue_autoplay_note">Turn on Autoplay in Spotify to hear recommendations after your queue ends. Song changes may briefly play a recommended track first.</string>
+    <string name="which_phone_title">Which one is this phone?</string>
 </resources>

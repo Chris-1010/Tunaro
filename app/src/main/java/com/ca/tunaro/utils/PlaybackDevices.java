@@ -1,5 +1,6 @@
 package com.ca.tunaro.utils;
 
+import com.ca.tunaro.R;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -158,14 +159,14 @@ public final class PlaybackDevices {
         }
         boolean[] picked = {false};
         new AlertDialog.Builder(activity)
-                .setTitle("Which one is this phone?")
+                .setTitle(R.string.which_phone_title)
                 .setItems(labels, (dialog, which) -> {
                     picked[0] = true;
                     DeviceRef choice = candidates.get(which);
                     setThisPhone(activity, choice);
                     onPicked.accept(choice);
                 })
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(android.R.string.cancel, null)
                 .setOnDismissListener(dialog -> {
                     if (!picked[0] && onCancelled != null) onCancelled.run();
                 })
@@ -185,6 +186,9 @@ public final class PlaybackDevices {
     public static Classification classifyActive(Context context, @Nullable Device active,
                                                 @Nullable Device[] online) {
         List<DeviceRef> onlineRefs = toRefs(online);
+        // Held across the whole read-refresh-write of the stored selection so a concurrent
+        // save from the device sheet can't be overwritten by stale ids. The helpers lock
+        // too; LOCK is reentrant.
         synchronized (LOCK) {
             ThisPhone phone = resolveThisPhone(context, onlineRefs);
             List<DeviceRef> selected = getSelected(context);

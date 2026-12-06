@@ -1324,11 +1324,13 @@ public class PlaybackManager {
         markTunaroStart(uri);
         spotifyAppRemote.getPlayerApi().play(uri)
                 .setResultCallback(empty -> {
-                    // Add delay to ensure song loads
-                    new Handler(Looper.getMainLooper()).postDelayed(() ->
+                    // App Remote acknowledges play() before the track has loaded; pausing or
+                    // seeking straight away can be ignored, leaving the song playing from 0.
+                    // Short gaps give Spotify time to load the track, then to settle the pause.
+                    mainHandler.postDelayed(() ->
                             pauseFromTunaro()
                                     .setResultCallback(pauseResult ->
-                                            new Handler(Looper.getMainLooper()).postDelayed(() ->
+                                            mainHandler.postDelayed(() ->
                                                     seekToSnippetStart(snippet), 100)), 100);
                 })
                 .setErrorCallback(throwable -> {
@@ -1349,7 +1351,7 @@ public class PlaybackManager {
     private void startSnippetEndTimer(long duration) {
         activeSnippetTimers++;
         snippetTimerRemainingMs = 0;
-        snippetTimerDueAtMs = System.currentTimeMillis() + duration;
+        snippetTimerDueAtMs = SystemClock.elapsedRealtime() + duration;
 
         snippetEndRunnable = () -> {
             activeSnippetTimers--;
@@ -1370,7 +1372,7 @@ public class PlaybackManager {
         if (snippetEndRunnable == null || snippetTimerRemainingMs > 0) {
             return; // nothing pending, or already held
         }
-        snippetTimerRemainingMs = Math.max(0, snippetTimerDueAtMs - System.currentTimeMillis());
+        snippetTimerRemainingMs = Math.max(0, snippetTimerDueAtMs - SystemClock.elapsedRealtime());
         snippetHandler.removeCallbacks(snippetEndRunnable);
         snippetEndRunnable = null;
         activeSnippetTimers = Math.max(0, activeSnippetTimers - 1);

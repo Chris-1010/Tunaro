@@ -31,7 +31,7 @@ import java.util.List;
 
 /**
  * Multi-select sheet for the user's playback devices. Lists the devices online now plus
- * stored devices that are offline (greyed, still untickable). This phone is pinned at the
+ * stored devices that are offline (greyed, but can still be unticked to forget them). This phone is pinned at the
  * top, ticked and locked. Done saves; Cancel discards.
  */
 public class DeviceSelectSheet extends BottomSheetDialogFragment {
