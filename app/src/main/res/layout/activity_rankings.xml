@@ -527,7 +527,7 @@
         android:id="@+id/playback_bar"
         layout="@layout/playback_bar"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/playback_bar_height"
+        android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:layout_marginBottom="10dp"
         app:layout_constraintBottom_toBottomOf="parent"

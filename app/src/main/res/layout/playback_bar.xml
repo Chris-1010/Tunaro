@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/playback_bar"
     android:layout_width="match_parent"
-    android:layout_height="75dp"
+    android:layout_height="wrap_content"
     android:background="@android:color/transparent"
     android:clipToPadding="false"
     android:paddingTop="5dp"
@@ -14,15 +14,42 @@
     android:visibility="gone"
     tools:visibility="visible">
 
+    <!--
+      Spotify queue line: what Spotify plays before the Tunaro queue, as one narrow
+      line directly above the seekbar. GONE takes no space, so the bar keeps its
+      usual height; visible, the bar grows upwards by the line. The bottom margin
+      clears the seekbar thumb, which overhangs the card's top edge. Not clickable so
+      swipes and taps still reach the carousel gesture.
+    -->
+    <TextView
+        android:id="@+id/playback_spotify_upcoming"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="5dp"
+        android:ellipsize="end"
+        android:gravity="end"
+        android:includeFontPadding="false"
+        android:paddingStart="@dimen/space_sm"
+        android:paddingEnd="@dimen/space_sm"
+        android:singleLine="true"
+        android:textColor="@color/text_tertiary"
+        android:textSize="10sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:text="Spotify has 3 songs lined up to play first"
+        tools:visibility="visible" />
+
     <FrameLayout
         android:id="@+id/frameLayout"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_width="0dp"
+        android:layout_height="@dimen/playback_bar_card_height"
         android:background="@drawable/playback_bar_background"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        app:layout_constraintTop_toBottomOf="@+id/playback_spotify_upcoming">
 
     </FrameLayout>
 
@@ -36,10 +63,10 @@
         android:id="@+id/playback_carousel_viewport"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toBottomOf="@+id/frameLayout"
         app:layout_constraintEnd_toStartOf="@+id/playback_play_pause"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="@+id/frameLayout" />
 
     <ImageView
         android:id="@+id/playback_album_cover"
@@ -47,9 +74,9 @@
         android:layout_height="60dp"
         android:layout_marginStart="@dimen/space_sm"
         android:contentDescription="@string/album_cover"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toBottomOf="@+id/frameLayout"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintTop_toTopOf="@+id/frameLayout"
         tools:src="@tools:sample/avatars" />
 
     <LinearLayout
@@ -59,10 +86,10 @@
         android:layout_marginStart="12dp"
         android:layout_marginEnd="@dimen/space_sm"
         android:orientation="vertical"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toBottomOf="@+id/frameLayout"
         app:layout_constraintEnd_toStartOf="@+id/playback_play_pause"
         app:layout_constraintStart_toEndOf="@+id/playback_album_cover"
-        app:layout_constraintTop_toTopOf="parent">
+        app:layout_constraintTop_toTopOf="@+id/frameLayout">
 
         <TextView
             android:id="@+id/playback_song_name"
@@ -94,9 +121,9 @@
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/cd_play_pause"
         android:src="@drawable/play_circle_filled"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toBottomOf="@+id/frameLayout"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintTop_toTopOf="@+id/frameLayout"
         app:tint="@android:color/white" />
 
     <ImageView
@@ -133,6 +160,6 @@
         android:thumbOffset="0dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toTopOf="@+id/frameLayout" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

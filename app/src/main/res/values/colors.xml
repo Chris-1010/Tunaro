@@ -20,6 +20,8 @@
     <!-- "Active" signal: now-playing / queued only. -->
     <color name="active">#32CD32</color>
     <color name="active_surface">#162B1E</color>
+    <!-- Queued edge / queue line while the queue is dormant (another device playing). -->
+    <color name="queue_dormant">#6B7280</color>
 
     <!-- Status. -->
     <color name="success">#2E7D32</color>

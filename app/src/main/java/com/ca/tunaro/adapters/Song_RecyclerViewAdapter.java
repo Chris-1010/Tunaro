@@ -1,7 +1,9 @@
 package com.ca.tunaro.adapters;
 
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Outline;
 import android.graphics.Rect;
 import android.os.Handler;
@@ -81,10 +83,24 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
     private Set<String> snippetIds = Collections.emptySet();
     private int flagsGeneration = 0;
 
+    // Queued-edge colour: green while the queue is live, grey while it is dormant (a
+    // non-selected device is playing). Shared with QueueLineDecoration.
+    private static final long QUEUE_COLOR_FADE_MS = 300;
+    private final int queueActiveColor;
+    private final int queueDormantColor;
+    private boolean queueDormant;
+    private int queueEdgeColor;
+    private ValueAnimator queueColorAnimator;
+    private RecyclerView attachedRecyclerView;
+
     public Song_RecyclerViewAdapter(Context context, Song_RecyclerViewInterface recyclerViewInterface, ArrayList<SongModel> songModels) {
         this.context = context;
         this.rowColor = ContextCompat.getColor(context, R.color.surface);
         this.activeRowColor = ContextCompat.getColor(context, R.color.active_surface);
+        this.queueActiveColor = ContextCompat.getColor(context, R.color.active);
+        this.queueDormantColor = ContextCompat.getColor(context, R.color.queue_dormant);
+        this.queueDormant = PlaybackManager.getInstance().isQueueDormant();
+        this.queueEdgeColor = queueDormant ? queueDormantColor : queueActiveColor;
         this.recyclerViewInterface = recyclerViewInterface;
         // Own a copy: callers mutate and re-submit their list, which would
         // otherwise leave nothing for updateSongs to diff against.
@@ -194,6 +210,65 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
                 : null);
         holder.cardView.setCardBackgroundColor(isPlaying ? activeRowColor : rowColor);
         holder.showQueuedEdge(pm.isInQueue(model));
+        holder.setQueuedEdgeColor(queueEdgeColor);
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        attachedRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView);
+        if (queueColorAnimator != null) queueColorAnimator.cancel();
+        // A fade cut short would otherwise leave a mid-fade colour until the next flip.
+        queueEdgeColor = queueDormant ? queueDormantColor : queueActiveColor;
+        if (attachedRecyclerView == recyclerView) attachedRecyclerView = null;
+    }
+
+    /** Current queued-edge colour (mid-fade while the dormancy flips). */
+    public int getQueueEdgeColor() {
+        return queueEdgeColor;
+    }
+
+    /**
+     * Switches the queued edges and connecting line between green (live queue) and
+     * grey (dormant queue) with a short cross-fade. Rows bound later take whatever
+     * colour is current. Safe to call from any thread.
+     */
+    public void setQueueDormant(boolean dormant) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> setQueueDormant(dormant));
+            return;
+        }
+        if (dormant == queueDormant) return;
+        queueDormant = dormant;
+        int target = dormant ? queueDormantColor : queueActiveColor;
+        if (queueColorAnimator != null) queueColorAnimator.cancel();
+        if (attachedRecyclerView == null || !attachedRecyclerView.isAttachedToWindow()) {
+            queueEdgeColor = target;
+            return;
+        }
+        queueColorAnimator = ValueAnimator.ofArgb(queueEdgeColor, target);
+        queueColorAnimator.setDuration(QUEUE_COLOR_FADE_MS);
+        queueColorAnimator.addUpdateListener(a -> {
+            queueEdgeColor = (int) a.getAnimatedValue();
+            applyQueueEdgeColorToVisibleRows();
+        });
+        queueColorAnimator.start();
+    }
+
+    private void applyQueueEdgeColorToVisibleRows() {
+        RecyclerView rv = attachedRecyclerView;
+        if (rv == null) return;
+        for (int i = 0; i < rv.getChildCount(); i++) {
+            RecyclerView.ViewHolder vh = rv.getChildViewHolder(rv.getChildAt(i));
+            if (vh instanceof ViewHolder) ((ViewHolder) vh).setQueuedEdgeColor(queueEdgeColor);
+        }
+        // The connecting line reads the same colour on its next draw.
+        rv.invalidate();
     }
 
     // "Added" tick plus the has-notes / has-snippets icons, all from preloaded sets.
@@ -485,6 +560,10 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
 
         private void showQueuedEdge(boolean show) {
             queuedEdge.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+
+        private void setQueuedEdgeColor(int color) {
+            queuedEdge.setBackgroundTintList(ColorStateList.valueOf(color));
         }
 
         // Reveal the overlay over the cover from the left, clipped to `progress`

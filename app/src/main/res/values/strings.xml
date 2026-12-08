@@ -105,7 +105,15 @@
     <string name="home_play_earliest">Play from Earliest Listened To</string>
     <!-- Accessibility descriptions -->
     <string name="cd_play_pause">Play or pause</string>
-    <string name="cd_device_warning">Playback is on another device</string>
+    <string name="cd_device_warning">Queue paused: playing on another device. Tap for details</string>
+    <plurals name="spotify_upcoming_count">
+        <item quantity="one">Spotify has %d song lined up to play first</item>
+        <item quantity="other">Spotify has %d songs lined up to play first</item>
+    </plurals>
+    <string name="spotify_upcoming_many">Spotify has %d+ songs lined up to play first</string>
+    <string name="spotify_upcoming_context">Spotify is playing through \'%1$s\'</string>
+    <string name="queue_dormant_message">Playing on %1$s: queue paused until a selected device plays</string>
+    <string name="queue_dormant_unknown_device">another device</string>
     <string name="cd_in_library">Added to library</string>
     <string name="cd_has_notes">Has notes</string>
     <string name="cd_has_snippets">Has snippets</string>
@@ -117,4 +125,6 @@
     <string name="cd_play_album">Play album</string>
     <string name="cd_search">Search</string>
     <string name="cd_delete_snippet">Delete snippet</string>
+    <string name="end_of_queue_autoplay_note">Turn on Autoplay in Spotify to hear recommendations after your queue ends. Song changes may briefly play a recommended track first.</string>
+    <string name="which_phone_title">Which one is this phone?</string>
 </resources>

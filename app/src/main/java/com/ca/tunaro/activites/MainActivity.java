@@ -17,7 +17,6 @@ import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.services.AutomaticFetcher;
 import com.ca.tunaro.services.SongRefreshService;
 import com.ca.tunaro.utils.AppExecutors;
-import com.ca.tunaro.utils.DeviceChecker;
 import com.ca.tunaro.utils.SecurePrefs;
 import com.ca.tunaro.utils.UiFeedback;
 import com.ca.tunaro.utils.LaunchRouting;
@@ -545,12 +544,9 @@ public class MainActivity extends AppCompatActivity {
         }, executor);
     }
 
+    // Seeds the queue's dormant flag (is a non-selected device playing?) at launch.
     private void performInitialDeviceCheck() {
-        DeviceChecker.checkPlaybackDevice(this, buildFreshSpotifyApi(), (isCorrectDevice, message) -> runOnUiThread(() -> {
-            if (!isCorrectDevice && PlaybackManager.getInstance().isPlaying() && DeviceChecker.isDeviceCheckEnabled(this)) {
-                showMessage(message);
-            }
-        }));
+        PlaybackManager.getInstance().refreshDeviceState();
     }
 
     private void performAutomaticFetch() {

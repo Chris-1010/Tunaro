@@ -2,39 +2,37 @@ package com.ca.tunaro.activites;
 
 import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.annotation.Nullable;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
+import androidx.core.content.ContextCompat;
 
 import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.R;
 import com.ca.tunaro.database.DatabaseHelper;
+import com.ca.tunaro.fragments.DeviceSelectSheet;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.services.AutomaticFetcher;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.DeviceChooser;
+import com.ca.tunaro.utils.DeviceSelection;
+import com.ca.tunaro.utils.PlaybackDevices;
 import com.ca.tunaro.utils.PlaylistCache;
 import com.ca.tunaro.utils.RunningJobGuard;
 import com.ca.tunaro.utils.SongCache;
 
-public class SettingsActivity extends BaseActivity {
+public class SettingsActivity extends BaseActivity implements DeviceSelectSheet.OnDevicesSavedListener {
     private static final String TAG = "SettingsActivity";
 
-    private SwitchCompat deviceCheckSwitch;
-    private EditText deviceNameInput;
-    private TextView deviceNameLabel;
-    private Button discoverDevicesButton;
-    private TextView availableDevicesText;
     private SharedPreferences prefs;
     private final AutomaticFetcher.FetchCompletionListener fetchListener = this::onFetchCompleted;
     private Button importButton;
@@ -62,10 +60,9 @@ public class SettingsActivity extends BaseActivity {
 
         setupSnippetPlaybackSettings();
 
-        setupEndOfQueueSettings();
 
+        setupPlaybackDevices();
         setupDeviceChooser();
-        setupDeviceCheckSettings();
       
         setupAutomaticFetcherSettings();
     }
@@ -218,20 +215,6 @@ public class SettingsActivity extends BaseActivity {
   
     //#endregion
 
-    //#region End of Queue Option
-
-    // The end-of-queue boundary policy (ADR-0002). Default false = Recommendations
-    // (let Spotify autoplay continue); true = Stop (pause at the boundary). Read by
-    // PlaybackManager.currentBoundaryMode() from the same TunaroPrefs key.
-    private void setupEndOfQueueSettings() {
-        SwitchCompat stopAtQueueEndSwitch = findViewById(R.id.stop_at_queue_end_switch);
-        stopAtQueueEndSwitch.setChecked(prefs.getBoolean("stop_at_queue_end", false));
-        stopAtQueueEndSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
-                prefs.edit().putBoolean("stop_at_queue_end", isChecked).apply());
-    }
-
-    //#endregion
-
     //#region Device Chooser Option
 
     private void setupDeviceChooser() {
@@ -242,87 +225,51 @@ public class SettingsActivity extends BaseActivity {
 
     //#endregion
 
-    //#region Device Check Option
+    //#region Playback Devices Option
 
-    private void setupDeviceCheckSettings() {
-        deviceCheckSwitch = findViewById(R.id.device_check_switch);
-        deviceNameInput = findViewById(R.id.device_name_input);
-        deviceNameLabel = findViewById(R.id.device_name_label);
-        discoverDevicesButton = findViewById(R.id.discover_devices_button);
-        availableDevicesText = findViewById(R.id.available_devices_text);
+    private LinearLayout selectedDevicesList;
+    // This phone as last resolved by the devices sheet; may be unsaved (sole-smartphone rule).
+    private DeviceSelection.DeviceRef sheetResolvedPhone;
 
-        // Load saved preferences
-        boolean isDeviceCheckEnabled = prefs.getBoolean("device_check_enabled", false);
-        String savedDeviceName = prefs.getString("device_name", "");
-
-        deviceCheckSwitch.setChecked(isDeviceCheckEnabled);
-        deviceNameInput.setText(savedDeviceName);
-        updateDeviceCheckVisibility(isDeviceCheckEnabled);
-
-        // Set up listeners
-        deviceCheckSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            prefs.edit().putBoolean("device_check_enabled", isChecked).apply();
-            updateDeviceCheckVisibility(isChecked);
+    private void setupPlaybackDevices() {
+        PlaybackDevices.clearLegacyPrefs(this);
+        selectedDevicesList = findViewById(R.id.selected_devices_list);
+        Button chooseDevicesButton = findViewById(R.id.choose_devices_button);
+        chooseDevicesButton.setOnClickListener(v -> {
+            if (getSupportFragmentManager().findFragmentByTag(DEVICE_SHEET_TAG) != null) return;
+            new DeviceSelectSheet().show(getSupportFragmentManager(), DEVICE_SHEET_TAG);
         });
-
-        deviceNameInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                prefs.edit().putString("device_name", s.toString()).apply();
-            }
-        });
-
-        discoverDevicesButton.setOnClickListener(v -> discoverAvailableDevices());
+        refreshSelectedDevicesList();
     }
 
-    private void updateDeviceCheckVisibility(boolean isEnabled) {
-        int visibility = isEnabled ? View.VISIBLE : View.GONE;
-        deviceNameLabel.setVisibility(visibility);
-        deviceNameInput.setVisibility(visibility);
-        discoverDevicesButton.setVisibility(visibility);
-        availableDevicesText.setVisibility(visibility);
+    private static final String DEVICE_SHEET_TAG = "device_select_sheet";
+
+    @Override
+    public void onDevicesSaved(@Nullable DeviceSelection.DeviceRef thisPhone) {
+        sheetResolvedPhone = thisPhone;
+        refreshSelectedDevicesList();
     }
 
-    private void discoverAvailableDevices() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null) {
-            showMessage("Not connected to Spotify yet");
-            return;
+    // Lists the selected devices under the button, this phone first.
+    private void refreshSelectedDevicesList() {
+        selectedDevicesList.removeAllViews();
+        DeviceSelection.DeviceRef phone = sheetResolvedPhone != null
+                ? sheetResolvedPhone : PlaybackDevices.getThisPhone(this);
+        addSelectedDeviceLine((phone != null ? phone.name : "This phone") + "  (this phone)");
+        for (DeviceSelection.DeviceRef device : PlaybackDevices.getSelected(this)) {
+            if (DeviceSelection.matches(phone, device)) continue;
+            addSelectedDeviceLine(device.name);
         }
-        if (mainActivity.getSpotifyApi() == null) {
-            showMessage("Not connected to Spotify yet");
-            return;
-        }
+    }
 
-        Log.d(TAG, "API: getUsersAvailableDevices");
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getUsersAvailableDevices().build())
-                .thenAccept(devices -> {
-                    runOnUiThread(() -> {
-                        StringBuilder deviceList = new StringBuilder("Available devices:\n");
-                        for (se.michaelthelin.spotify.model_objects.miscellaneous.Device device : devices) {
-                            deviceList.append("• ").append(device.getName());
-                            if (device.getIs_active()) {
-                                deviceList.append(" (Active)");
-                            }
-                            deviceList.append("\n");
-                        }
-                        availableDevicesText.setText(deviceList.toString());
-                    });
-                })
-                .exceptionally(throwable -> {
-                    Log.e(TAG, "Failed to list devices", throwable);
-                    runOnUiThread(() -> showMessage("Couldn't load devices",
-                            R.string.retry, this::discoverAvailableDevices));
-                    return null;
-                });
+    private void addSelectedDeviceLine(String text) {
+        TextView line = new TextView(this);
+        line.setText("\u2022 " + text);
+        line.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+        line.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDimension(R.dimen.text_body_small));
+        int vertical = getResources().getDimensionPixelSize(R.dimen.space_xs) / 2;
+        line.setPadding(0, vertical, 0, vertical);
+        selectedDevicesList.addView(line);
     }
 
     //#endregion
