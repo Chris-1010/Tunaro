@@ -27,6 +27,8 @@ import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.R;
 import com.ca.tunaro.adapters.SearchResultsAdapter;
 import com.ca.tunaro.database.DatabaseHelper;
+import com.ca.tunaro.managers.PlaybackManager;
+import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.search.SearchEntry;
 import com.ca.tunaro.search.SearchIndex;
 import com.ca.tunaro.search.SearchResult;
@@ -38,6 +40,7 @@ import com.google.android.material.chip.Chip;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Home: the two entry cards plus Search, which is an in-place state of this activity.
@@ -84,6 +87,8 @@ public class HomeActivity extends BaseActivity {
     private SearchIndex searchIndex;
     /** Song last opened from a result, refreshed in the index on return. */
     private String lastOpenedUri;
+    /** Song the result rows last highlighted as now playing. */
+    private String highlightedUri;
 
     // Tap-on-empty-space detection (see dispatchTouchEvent).
     private float downX, downY;
@@ -117,7 +122,10 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (inSearch) onReturnedToSearch();
+        if (inSearch) {
+            onReturnedToSearch();
+            resultsAdapter.refreshPlaybackState();
+        }
     }
 
     @Override
@@ -333,7 +341,13 @@ public class HomeActivity extends BaseActivity {
     // ===== Results =====
 
     private void setupResults() {
-        resultsAdapter = new SearchResultsAdapter(this::openResult);
+        resultsAdapter = new SearchResultsAdapter(new SearchResultsAdapter.Listener() {
+            @Override public void onResultClick(SearchResult result, int position) { openResult(result); }
+            @Override public void onResultCoverClick(SearchResult result) { playResult(result); }
+            @Override public void onResultQueueToggled(SearchResult result, boolean added) {
+                onResultQueued(result, added);
+            }
+        });
         resultsAnimator = new SearchItemAnimator(dp(24));
         searchResults.setLayoutManager(new LinearLayoutManager(this));
         searchResults.setItemAnimator(resultsAnimator);
@@ -386,13 +400,41 @@ public class HomeActivity extends BaseActivity {
         resultsAdapter.submit(results);
     }
 
-    private void openResult(SearchResult result, int position) {
-        if (result.isSpotify()) return; // tier 3 rows arrive with session 3b
+    private void openResult(SearchResult result) {
         lastOpenedUri = result.getUri();
         SelectedSongHolder.getInstance().setSelectedSong(result.getSong());
         Intent intent = new Intent(this, SongView.class);
         intent.putExtra("source", "search");
         startActivity(intent);
+    }
+
+    /** Album cover tap: play only this song, with nothing queued after it. */
+    private void playResult(SearchResult result) {
+        lastOpenedUri = result.getUri();
+        SongModel song = result.getSong();
+        PlaybackManager pm = PlaybackManager.getInstance();
+        if (!pm.isConnected()) {
+            showMessage("Connecting to Spotify…");
+            pm.connectSpotify(this, () -> pm.playSong(song));
+        } else {
+            pm.playSong(song);
+        }
+    }
+
+    /** A queue swipe on a result row added or removed the song. */
+    private void onResultQueued(SearchResult result, boolean added) {
+        showMessage(added ? "Added to queue" : "Removed from queue");
+    }
+
+    @Override
+    public void onPlaybackStateChanged(boolean isPlaying, SongModel currentSong) {
+        super.onPlaybackStateChanged(isPlaying, currentSong);
+        final String uri = currentSong != null ? currentSong.getUri() : null;
+        runOnUiThread(() -> {
+            if (resultsAdapter == null || Objects.equals(uri, highlightedUri)) return;
+            highlightedUri = uri;
+            resultsAdapter.refreshPlaybackState();
+        });
     }
 
     /**
