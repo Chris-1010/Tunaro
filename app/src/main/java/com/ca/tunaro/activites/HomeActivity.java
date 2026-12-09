@@ -8,7 +8,6 @@ import android.text.TextWatcher;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewGroup;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
@@ -17,14 +16,28 @@ import android.widget.EditText;
 import android.widget.ImageView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.R;
+import com.ca.tunaro.adapters.SearchResultsAdapter;
+import com.ca.tunaro.database.DatabaseHelper;
+import com.ca.tunaro.search.SearchEntry;
+import com.ca.tunaro.search.SearchIndex;
+import com.ca.tunaro.search.SearchResult;
+import com.ca.tunaro.utils.AppExecutors;
+import com.ca.tunaro.utils.SearchItemAnimator;
 import com.ca.tunaro.utils.SecurePrefs;
+import com.ca.tunaro.utils.SelectedSongHolder;
 import com.google.android.material.chip.Chip;
+
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Home: the two entry cards plus Search, which is an in-place state of this activity.
@@ -55,7 +68,7 @@ public class HomeActivity extends BaseActivity {
     private View homeCards;
     private View searchBar;
     private View searchChips;
-    private View searchResults;
+    private RecyclerView searchResults;
     private View playbackBar;
     private EditText searchInput;
     private Chip detailsChip;
@@ -64,6 +77,13 @@ public class HomeActivity extends BaseActivity {
     private boolean inSearch;
     private boolean barAnimating;
     private OnBackPressedCallback searchBackCallback;
+
+    private SearchResultsAdapter resultsAdapter;
+    private SearchItemAnimator resultsAnimator;
+    /** Built off the main thread on create; null until ready. */
+    private SearchIndex searchIndex;
+    /** Song last opened from a result, refreshed in the index on return. */
+    private String lastOpenedUri;
 
     // Tap-on-empty-space detection (see dispatchTouchEvent).
     private float downX, downY;
@@ -90,6 +110,14 @@ public class HomeActivity extends BaseActivity {
         setupProfileImage();
         setupSearchBarPosition();
         setupSearch();
+        setupResults();
+        buildSearchIndex();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (inSearch) onReturnedToSearch();
     }
 
     @Override
@@ -126,12 +154,14 @@ public class HomeActivity extends BaseActivity {
 
     /**
      * The bar is laid out at its search position; in the home state it is translated down
-     * to sit just above the playback bar. Re-applied on every layout pass so a playback
+     * to sit just above the playback bar. Re-applied after every layout pass so a playback
      * bar that appears or changes height keeps the gap.
      */
     private void setupSearchBarPosition() {
-        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (!barAnimating) searchBar.setTranslationY(inSearch ? 0f : homeOffset());
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            if (barAnimating) return;
+            float target = inSearch ? 0f : homeOffset();
+            if (searchBar.getTranslationY() != target) searchBar.setTranslationY(target);
         });
     }
 
@@ -262,17 +292,33 @@ public class HomeActivity extends BaseActivity {
 
     /** Hook: search state entered (results list visible). */
     private void onSearchStateEntered() {
+        runSearch();
     }
 
     /** Hook: search state left; the results list hides once its exit animation is done. */
     private void onSearchStateExited() {
-        searchResults.postDelayed(() -> {
-            if (!inSearch) searchResults.setVisibility(View.INVISIBLE);
-        }, 600);
+        searchResults.postOnAnimation(this::hideResultsWhenIdle);
+    }
+
+    /** Hide the (now empty) results list once its exit stagger has played out. */
+    private void hideResultsWhenIdle() {
+        if (inSearch) return;
+        if (searchResults.hasPendingAdapterUpdates() || searchResults.isLayoutRequested()) {
+            // The exit animations are not registered until the next layout pass.
+            searchResults.postOnAnimation(this::hideResultsWhenIdle);
+            return;
+        }
+        RecyclerView.ItemAnimator animator = searchResults.getItemAnimator();
+        if (animator != null && animator.isRunning()) {
+            animator.isRunning(this::hideResultsWhenIdle);
+        } else {
+            searchResults.setVisibility(View.INVISIBLE);
+        }
     }
 
     /** Query text or a chip changed. */
     private void onSearchInputChanged() {
+        runSearch();
     }
 
     /** The keyboard's Search key. */
@@ -282,6 +328,95 @@ public class HomeActivity extends BaseActivity {
 
     private String currentQuery() {
         return searchInput.getText().toString();
+    }
+
+    // ===== Results =====
+
+    private void setupResults() {
+        resultsAdapter = new SearchResultsAdapter(this::openResult);
+        resultsAnimator = new SearchItemAnimator(dp(24));
+        searchResults.setLayoutManager(new LinearLayoutManager(this));
+        searchResults.setItemAnimator(resultsAnimator);
+        searchResults.setAdapter(resultsAdapter);
+        searchResults.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) dropKeyboardAndFocus();
+            }
+        });
+    }
+
+    private void buildSearchIndex() {
+        DatabaseHelper db = DatabaseHelper.getInstance(getApplicationContext());
+        AppExecutors.io().execute(() -> {
+            SearchIndex index = new SearchIndex(db.loadSearchEntries());
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                searchIndex = index;
+                if (inSearch) runSearch();
+            });
+        });
+    }
+
+    /**
+     * Local search for the current query and chips. Runs on every keystroke and chip
+     * toggle; the index is in memory, so no debounce.
+     */
+    private void runSearch() {
+        if (searchIndex == null) return; // re-run once the index lands
+        List<SearchResult> results = inSearch
+                ? searchIndex.search(currentQuery(), detailsChip.isChecked(), snippetChip.isChecked())
+                : Collections.emptyList();
+        showResults(results);
+        // Tier 3 (Spotify) plugs in here: SpotifySearchController.onQueryChanged(query, results, anyChip).
+    }
+
+    private void showResults(List<SearchResult> results) {
+        boolean wasEmpty = resultsAdapter.getItemCount() == 0;
+        boolean nowEmpty = results.isEmpty();
+        if (wasEmpty && nowEmpty) return;
+        if (wasEmpty) {
+            resultsAnimator.setMode(SearchItemAnimator.Mode.ENTER);
+            searchResults.scrollToPosition(0);
+        } else if (nowEmpty) {
+            resultsAnimator.setMode(SearchItemAnimator.Mode.EXIT);
+        } else {
+            resultsAnimator.setMode(SearchItemAnimator.Mode.UPDATE);
+        }
+        resultsAdapter.submit(results);
+    }
+
+    private void openResult(SearchResult result, int position) {
+        if (result.isSpotify()) return; // tier 3 rows arrive with session 3b
+        lastOpenedUri = result.getUri();
+        SelectedSongHolder.getInstance().setSelectedSong(result.getSong());
+        Intent intent = new Intent(this, SongView.class);
+        intent.putExtra("source", "search");
+        startActivity(intent);
+    }
+
+    /**
+     * Back in the search state from another activity or the background: refresh the
+     * song last opened (its notes, snippets or listens may have changed) and re-run the
+     * search. Unchanged rows stay put, so the refresh is quiet.
+     */
+    private void onReturnedToSearch() {
+        final String uri = lastOpenedUri;
+        lastOpenedUri = null;
+        if (uri == null || searchIndex == null) {
+            runSearch();
+            return;
+        }
+        final SearchIndex index = searchIndex;
+        DatabaseHelper db = DatabaseHelper.getInstance(getApplicationContext());
+        AppExecutors.io().execute(() -> {
+            SearchEntry entry = db.loadSearchEntry(uri);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (entry != null) index.put(entry);
+                if (inSearch) runSearch();
+            });
+        });
     }
 
     // ===== Keyboard =====
@@ -350,10 +485,8 @@ public class HomeActivity extends BaseActivity {
 
     /** Whether (x, y) lands on a child row of the results list. */
     private boolean hitsResultRow(float x, float y) {
-        if (!(searchResults instanceof ViewGroup)) return false;
-        ViewGroup list = (ViewGroup) searchResults;
-        for (int i = 0; i < list.getChildCount(); i++) {
-            if (hits(list.getChildAt(i), x, y)) return true;
+        for (int i = 0; i < searchResults.getChildCount(); i++) {
+            if (hits(searchResults.getChildAt(i), x, y)) return true;
         }
         return false;
     }

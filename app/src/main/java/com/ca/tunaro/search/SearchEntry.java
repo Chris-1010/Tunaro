@@ -23,6 +23,7 @@ public final class SearchEntry {
     private final boolean hasNotes;
     private final boolean hasSnippets;
     private final Long annotatedAt;
+    private final Long latestSnippetId;
     private final int tier;
 
     // Matching data, computed once at index-build time.
@@ -43,6 +44,17 @@ public final class SearchEntry {
     public SearchEntry(SongModel song, List<String> artistNames, String albumName, Collection<String> isrcs,
                        List<PlaylistMembership> memberships, Long lastListenedAt,
                        boolean hasNotes, boolean hasSnippets, Long annotatedAt) {
+        this(song, artistNames, albumName, isrcs, memberships, lastListenedAt, hasNotes, hasSnippets,
+                annotatedAt, null);
+    }
+
+    /**
+     * @param latestSnippetId highest {@code song_snippets.id} for the song, or null. Snippets
+     *                        carry no timestamp; the AUTOINCREMENT id gives insertion order.
+     */
+    public SearchEntry(SongModel song, List<String> artistNames, String albumName, Collection<String> isrcs,
+                       List<PlaylistMembership> memberships, Long lastListenedAt,
+                       boolean hasNotes, boolean hasSnippets, Long annotatedAt, Long latestSnippetId) {
         this.song = song;
         List<String> artists = new ArrayList<>();
         if (artistNames != null) {
@@ -64,6 +76,7 @@ public final class SearchEntry {
         this.hasNotes = hasNotes;
         this.hasSnippets = hasSnippets;
         this.annotatedAt = annotatedAt;
+        this.latestSnippetId = latestSnippetId;
         int t = SearchResult.TIER_KNOWN;
         for (PlaylistMembership m : ms) {
             if (m.isLive()) { t = SearchResult.TIER_PLAYLIST; break; }
@@ -97,6 +110,8 @@ public final class SearchEntry {
     public boolean hasNotes() { return hasNotes; }
     public boolean hasSnippets() { return hasSnippets; }
     public Long getAnnotatedAt() { return annotatedAt; }
+    /** Highest snippet id (insertion order), or null when unknown or no snippets. */
+    public Long getLatestSnippetId() { return latestSnippetId; }
     /** {@link SearchResult#TIER_PLAYLIST} with a live membership, else {@link SearchResult#TIER_KNOWN}. */
     public int getTier() { return tier; }
 }

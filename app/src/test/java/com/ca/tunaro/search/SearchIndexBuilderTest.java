@@ -77,12 +77,15 @@ public class SearchIndexBuilderTest {
     @Test
     public void snippetsAndListensAndIsrcLinks() {
         SearchEntry e = withSong("u1", "Song")
-                .addSnippetSong("u1")
+                .addSnippet("u1", 4)
+                .addSnippet("u1", 11)
+                .addSnippet("u1", 7)
                 .setLastListen("u1", "1970-01-01T00:00:05.000Z")
                 .setLastListen("u1", "1970-01-01T00:00:03.000Z")
                 .addIsrcLink("ISRC2", "u1")
                 .build().get(0);
         assertTrue(e.hasSnippets());
+        assertEquals(Long.valueOf(11L), e.getLatestSnippetId());
         assertFalse(e.hasNotes());
         assertEquals(Long.valueOf(5000L), e.getLastListenedAt());
         assertTrue(e.getIsrcs().containsAll(Arrays.asList("ISRC1", "ISRC2")));

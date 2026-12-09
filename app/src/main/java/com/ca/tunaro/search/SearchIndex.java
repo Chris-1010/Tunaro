@@ -72,7 +72,9 @@ public final class SearchIndex {
      * Local results for {@code query}.
      * <ul>
      *   <li>Blank query, no chip: empty.</li>
-     *   <li>Blank query with a chip: songs passing the chips, most recently annotated first.</li>
+     *   <li>Blank query with a chip: songs passing the chips, most recently annotated first:
+     *       by latest note when Details is on (newest snippet breaks ties), otherwise by
+     *       newest snippet.</li>
      *   <li>Otherwise every query token must prefix a word of the title, an artist or the
      *       album. Order: title matches before artist/album-only matches, then tier, then
      *       match strength, latest listen, title.</li>
@@ -92,7 +94,7 @@ public final class SearchIndex {
                     out.add(new SearchResult(e, SearchResult.MatchClass.NONE, 0));
                 }
             }
-            Collections.sort(out, ANNOTATED_ORDER);
+            Collections.sort(out, requireNotes ? NOTED_ORDER : SNIPPET_ORDER);
             return out;
         }
 
@@ -161,8 +163,18 @@ public final class SearchIndex {
         return TIEBREAK.compare(a, b);
     };
 
-    static final Comparator<SearchResult> ANNOTATED_ORDER = (a, b) -> {
+    /** Details chip on (alone or with Snippet): latest note first, then newest snippet. */
+    static final Comparator<SearchResult> NOTED_ORDER = (a, b) -> {
         int c = PlaylistMembership.compareDesc(a.getEntry().getAnnotatedAt(), b.getEntry().getAnnotatedAt());
+        if (c != 0) return c;
+        c = PlaylistMembership.compareDesc(a.getEntry().getLatestSnippetId(), b.getEntry().getLatestSnippetId());
+        if (c != 0) return c;
+        return TIEBREAK.compare(a, b);
+    };
+
+    /** Snippet chip alone: most recently added snippet first. */
+    static final Comparator<SearchResult> SNIPPET_ORDER = (a, b) -> {
+        int c = PlaylistMembership.compareDesc(a.getEntry().getLatestSnippetId(), b.getEntry().getLatestSnippetId());
         if (c != 0) return c;
         return TIEBREAK.compare(a, b);
     };

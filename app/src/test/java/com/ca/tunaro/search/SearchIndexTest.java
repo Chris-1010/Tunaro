@@ -34,7 +34,7 @@ public class SearchIndexTest {
     private static final class E {
         String id, name, artist, album = "Album";
         List<PlaylistMembership> ms = new ArrayList<>();
-        Long listened, annotated;
+        Long listened, annotated, snippetId;
         boolean notes, snippets;
 
         E(String id, String name, String artist) { this.id = id; this.name = name; this.artist = artist; }
@@ -44,11 +44,12 @@ public class SearchIndexTest {
         E listened(long t) { listened = t; return this; }
         E notes() { notes = true; return this; }
         E snippets() { snippets = true; return this; }
+        E snippet(long id) { snippets = true; snippetId = id; return this; }
         E annotated(long t) { annotated = t; return this; }
 
         SearchEntry build() {
             return new SearchEntry(song(id, name, artist, album), Collections.singletonList(artist),
-                    album, null, ms, listened, notes, snippets, annotated);
+                    album, null, ms, listened, notes, snippets, annotated, snippetId);
         }
     }
 
@@ -173,6 +174,34 @@ public class SearchIndexTest {
                 new E("4", "Plain", "x"));
         assertEquals(Arrays.asList("New", "Old"), names(idx.search("", true, false)));
         assertEquals(Collections.singletonList("Undated"), names(idx.search("", false, true)));
+    }
+
+    @Test
+    public void snippetChipAloneListsNewestSnippetFirst() {
+        SearchIndex idx = index(
+                new E("1", "First", "x").snippet(3),
+                new E("2", "Latest", "x").snippet(9),
+                new E("3", "Middle", "x").snippet(5).notes().annotated(1),
+                new E("4", "Noted Late", "x").notes().annotated(999));
+        assertEquals(Arrays.asList("Latest", "Middle", "First"), names(idx.search("", false, true)));
+    }
+
+    @Test
+    public void detailsChipOrdersByNoteRecencyIgnoringSnippets() {
+        SearchIndex idx = index(
+                new E("1", "Old Note New Snip", "x").notes().annotated(100).snippet(50),
+                new E("2", "New Note Old Snip", "x").notes().annotated(500).snippet(1));
+        assertEquals(Arrays.asList("New Note Old Snip", "Old Note New Snip"), names(idx.search("", true, false)));
+    }
+
+    @Test
+    public void bothChipsOrderByNoteRecencyThenNewestSnippet() {
+        SearchIndex idx = index(
+                new E("1", "Same Time Old Snip", "x").notes().annotated(100).snippet(2),
+                new E("2", "Same Time New Snip", "x").notes().annotated(100).snippet(8),
+                new E("3", "Newest Note", "x").notes().annotated(300).snippet(1));
+        assertEquals(Arrays.asList("Newest Note", "Same Time New Snip", "Same Time Old Snip"),
+                names(idx.search("", true, true)));
     }
 
     @Test

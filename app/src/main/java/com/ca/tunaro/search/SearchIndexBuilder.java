@@ -43,7 +43,7 @@ public final class SearchIndexBuilder {
     private final Map<String, Long> lastListen = new HashMap<>();
     private final Map<String, Long> noteTimes = new HashMap<>();
     private final Set<String> withNotes = new HashSet<>();
-    private final Set<String> withSnippets = new HashSet<>();
+    private final Map<String, Long> latestSnippetIds = new HashMap<>();
     private final Map<String, Set<String>> isrcsByUri = new HashMap<>();
 
     private final SimpleDateFormat utcMillis = utc("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
@@ -108,8 +108,11 @@ public final class SearchIndexBuilder {
         return this;
     }
 
-    public SearchIndexBuilder addSnippetSong(String uri) {
-        if (uri != null) withSnippets.add(uri);
+    /** One {@code song_snippets} id (or the song's MAX id); the highest per song is kept. */
+    public SearchIndexBuilder addSnippet(String uri, long snippetId) {
+        if (uri == null) return this;
+        Long prev = latestSnippetIds.get(uri);
+        if (prev == null || snippetId > prev) latestSnippetIds.put(uri, snippetId);
         return this;
     }
 
@@ -133,7 +136,8 @@ public final class SearchIndexBuilder {
                     r.isrc, r.playable, r.createdAt);
             out.add(new SearchEntry(song, names, r.albumName, isrcsByUri.get(r.uri),
                     memberships.get(r.uri), lastListen.get(r.uri),
-                    withNotes.contains(r.uri), withSnippets.contains(r.uri), noteTimes.get(r.uri)));
+                    withNotes.contains(r.uri), latestSnippetIds.containsKey(r.uri), noteTimes.get(r.uri),
+                    latestSnippetIds.get(r.uri)));
         }
         return out;
     }

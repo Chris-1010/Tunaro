@@ -1132,8 +1132,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             while (c.moveToNext()) b.addNote(c.getString(0), c.getString(1));
         }
         try (Cursor c = db.rawQuery(
-                "SELECT DISTINCT " + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONG_SNIPPETS + searchWhere(onlyUri, ""), args)) {
-            while (c.moveToNext()) b.addSnippetSong(c.getString(0));
+                "SELECT " + COLUMN_SPOTIFY_URI + ", MAX(" + COLUMN_ID + ") FROM " + TABLE_SONG_SNIPPETS
+                        + searchWhere(onlyUri, "") + " GROUP BY " + COLUMN_SPOTIFY_URI, args)) {
+            // Snippets have no timestamp; the AUTOINCREMENT id is insertion order.
+            while (c.moveToNext()) b.addSnippet(c.getString(0), c.getLong(1));
         }
         try (Cursor c = db.rawQuery(
                 "SELECT " + COLUMN_ISRC + ", " + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONG_ISRC_LINKS + searchWhere(onlyUri, ""),
