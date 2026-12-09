@@ -96,6 +96,8 @@ public class HomeActivity extends BaseActivity {
     private String lastOpenedUri;
     /** Local (tier 1/2) rows for the current query and chips. */
     private List<SearchResult> localResults = Collections.emptyList();
+    /** Song catalogue version the current index was built from. */
+    private int indexCatalogVersion = -1;
     private SpotifySearchController spotifySearch;
     private final SpotifySection spotifySection = new SpotifySection();
     /** True while runSearch hands the query to the controller; its callbacks skip rendering. */
@@ -136,6 +138,10 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // A background song refresh may have filled in artists or albums since the build.
+        if (searchIndex != null && indexCatalogVersion != DatabaseHelper.getSongCatalogVersion()) {
+            buildSearchIndex();
+        }
         if (inSearch) {
             onReturnedToSearch();
             resultsAdapter.refreshPlaybackState();
@@ -429,6 +435,7 @@ public class HomeActivity extends BaseActivity {
 
     private void buildSearchIndex() {
         DatabaseHelper db = DatabaseHelper.getInstance(getApplicationContext());
+        indexCatalogVersion = DatabaseHelper.getSongCatalogVersion();
         AppExecutors.io().execute(() -> {
             SearchIndex index = new SearchIndex(db.loadSearchEntries());
             runOnUiThread(() -> {

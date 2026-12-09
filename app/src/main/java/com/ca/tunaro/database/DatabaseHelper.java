@@ -1015,16 +1015,33 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         db.update(TABLE_SONGS, values, COLUMN_SPOTIFY_URI + " = ?", new String[]{spotifyUri});
     }
 
-    // Returns spotifyUri → spotifyUri for songs not refreshed in the last 7 days
+    // Bumped whenever a background pass rewrites song, album or artist rows in bulk, so
+    // in-memory views built from them (the Home search index) know to rebuild.
+    private static final java.util.concurrent.atomic.AtomicInteger songCatalogVersion =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static int getSongCatalogVersion() {
+        return songCatalogVersion.get();
+    }
+
+    public static void bumpSongCatalogVersion() {
+        songCatalogVersion.incrementAndGet();
+    }
+
+    // Returns spotifyUri → spotifyUri for songs not refreshed in the last 7 days, plus
+    // stubs (songs with no artist links, e.g. from the listen-history import) whatever
+    // their age, so the refresh fills them in.
     // (both columns are now the same — kept as Map for API compatibility with SongRefreshService)
     public Map<String, String> getSongsNeedingRefresh() {
         Map<String, String> result = new HashMap<>();
         String sevenDaysAgo = utcDaysAgo(7);
         SQLiteDatabase db = this.getReadableDatabase();
         Cursor cursor = db.rawQuery(
-                "SELECT " + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONGS +
-                        " WHERE " + COLUMN_LAST_REFRESHED_AT + " IS NULL OR " +
-                        COLUMN_LAST_REFRESHED_AT + " < ?",
+                "SELECT s." + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONGS +
+                        " s WHERE s." + COLUMN_LAST_REFRESHED_AT + " IS NULL OR s." +
+                        COLUMN_LAST_REFRESHED_AT + " < ? OR NOT EXISTS (SELECT 1 FROM " +
+                        TABLE_SONG_ARTISTS + " sa WHERE sa." + COLUMN_SPOTIFY_URI + " = s." +
+                        COLUMN_SPOTIFY_URI + ")",
                 new String[]{sevenDaysAgo});
         if (cursor.moveToFirst()) {
             do {
