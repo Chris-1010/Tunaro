@@ -1100,6 +1100,93 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return result;
     }
 
+    /**
+     * Everything the Home search index needs, in seven bulk queries (no per-song
+     * queries). Run off the main thread; hand the result to
+     * {@link com.ca.tunaro.search.SearchIndex#SearchIndex(java.util.Collection)}.
+     */
+    public List<com.ca.tunaro.search.SearchEntry> loadSearchEntries() {
+        return loadSearchEntries(null);
+    }
+
+    /** One known song as a search entry (to refresh a single row), or null if not stored. */
+    public com.ca.tunaro.search.SearchEntry loadSearchEntry(String spotifyUri) {
+        if (spotifyUri == null) return null;
+        List<com.ca.tunaro.search.SearchEntry> one = loadSearchEntries(spotifyUri);
+        return one.isEmpty() ? null : one.get(0);
+    }
+
+    private List<com.ca.tunaro.search.SearchEntry> loadSearchEntries(String onlyUri) {
+        String[] args = onlyUri != null ? new String[]{onlyUri} : null;
+        com.ca.tunaro.search.SearchIndexBuilder b = new com.ca.tunaro.search.SearchIndexBuilder();
+        SQLiteDatabase db = this.getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT s." + COLUMN_SPOTIFY_URI + ", s." + COLUMN_SONG_NAME + ", s." + COLUMN_DURATION_MS +
+                        ", s." + COLUMN_POPULARITY + ", s." + COLUMN_ISRC + ", s." + COLUMN_IS_PLAYABLE +
+                        ", s." + COLUMN_ALBUM_ID + ", a." + COLUMN_ALBUM_NAME + ", a." + COLUMN_ALBUM_TYPE +
+                        ", a." + COLUMN_RELEASE_DATE + ", a." + COLUMN_COVER_IMAGE_URL + ", s." + COLUMN_CREATED_AT +
+                        " FROM " + TABLE_SONGS + " s" +
+                        " LEFT JOIN " + TABLE_ALBUMS + " a ON s." + COLUMN_ALBUM_ID + " = a." + COLUMN_ALBUM_ID +
+                        searchWhere(onlyUri, "s."),
+                args)) {
+            while (c.moveToNext()) {
+                b.addSong(c.getString(0), c.getString(1), c.getInt(2), c.getInt(3), c.getString(4),
+                        c.isNull(5) || c.getInt(5) == 1, c.getString(6), c.getString(7), c.getString(8),
+                        c.getString(9), c.getString(10), c.getString(11));
+            }
+        }
+        try (Cursor c = db.rawQuery(
+                "SELECT sa." + COLUMN_SPOTIFY_URI + ", ar." + COLUMN_ARTIST_NAME +
+                        " FROM " + TABLE_SONG_ARTISTS + " sa" +
+                        " JOIN " + TABLE_ARTISTS + " ar ON sa." + COLUMN_ARTIST_ID + " = ar." + COLUMN_ARTIST_ID +
+                        searchWhere(onlyUri, "sa.") +
+                        " ORDER BY sa." + COLUMN_SPOTIFY_URI + ", sa." + COLUMN_POSITION,
+                args)) {
+            while (c.moveToNext()) b.addArtist(c.getString(0), c.getString(1));
+        }
+        try (Cursor c = db.rawQuery(
+                "SELECT sp." + COLUMN_SPOTIFY_URI + ", sp." + COLUMN_PLAYLIST_ID + ", p." + COLUMN_IMAGE_URL +
+                        ", p." + COLUMN_IS_ARCHIVED + ", sp." + COLUMN_ADDED_AT + ", sp." + COLUMN_REMOVED_AT +
+                        " FROM " + TABLE_SONG_PLAYLISTS + " sp" +
+                        " LEFT JOIN " + TABLE_PLAYLISTS + " p ON sp." + COLUMN_PLAYLIST_ID + " = p." + COLUMN_PLAYLIST_ID +
+                        searchWhere(onlyUri, "sp."),
+                args)) {
+            while (c.moveToNext()) {
+                b.addMembership(c.getString(0), c.getString(1), c.getString(2),
+                        !c.isNull(3) && c.getInt(3) == 1, c.getString(4), c.getString(5));
+            }
+        }
+        // Stored as UTC ISO-8601, so MAX() on the string is the latest listen.
+        try (Cursor c = db.rawQuery(
+                "SELECT " + COLUMN_SPOTIFY_URI + ", MAX(" + COLUMN_LISTEN_TIMESTAMP + ")" +
+                        " FROM " + TABLE_LISTEN_HISTORY + searchWhere(onlyUri, "") +
+                        " GROUP BY " + COLUMN_SPOTIFY_URI,
+                args)) {
+            while (c.moveToNext()) b.setLastListen(c.getString(0), c.getString(1));
+        }
+        // Note timestamps are "dd-MM-yyyy HH:mm", which does not sort as text; the
+        // builder parses every one and keeps the latest per song.
+        try (Cursor c = db.rawQuery(
+                "SELECT " + COLUMN_SPOTIFY_URI + ", " + COLUMN_TIMESTAMP + " FROM " + TABLE_SONG_NOTES + searchWhere(onlyUri, ""),
+                args)) {
+            while (c.moveToNext()) b.addNote(c.getString(0), c.getString(1));
+        }
+        try (Cursor c = db.rawQuery(
+                "SELECT DISTINCT " + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONG_SNIPPETS + searchWhere(onlyUri, ""), args)) {
+            while (c.moveToNext()) b.addSnippetSong(c.getString(0));
+        }
+        try (Cursor c = db.rawQuery(
+                "SELECT " + COLUMN_ISRC + ", " + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONG_ISRC_LINKS + searchWhere(onlyUri, ""),
+                args)) {
+            while (c.moveToNext()) b.addIsrcLink(c.getString(0), c.getString(1));
+        }
+        return b.build();
+    }
+
+    private static String searchWhere(String onlyUri, String alias) {
+        return onlyUri != null ? " WHERE " + alias + COLUMN_SPOTIFY_URI + " = ?" : "";
+    }
+
     // Full SongModel — for SongView
     public SongModel getFullSong(String spotifyUri) {
         SQLiteDatabase db = this.getReadableDatabase();
