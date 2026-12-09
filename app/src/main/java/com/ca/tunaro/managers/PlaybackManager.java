@@ -16,6 +16,8 @@ import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongSnippet;
 import com.ca.tunaro.services.PlaybackService;
+import com.ca.tunaro.utils.CurrentPlaybackDecision;
+import com.ca.tunaro.utils.CurrentPlaybackProbe;
 import com.ca.tunaro.utils.DeviceChecker;
 import com.ca.tunaro.utils.DeviceSelection;
 import com.ca.tunaro.utils.PlaybackDevices;
@@ -143,6 +145,16 @@ public class PlaybackManager {
     // Delay before re-reading the player state to confirm a null-track end of a track
     // from a Spotify context.
     private static final long NULL_END_CONFIRM_MS = 1000;
+
+    // Web API reading of the current playback (GET /me/player), taken at launch and on
+    // resume. It only fills the bar until App Remote reports a track: it never touches
+    // Play History, listen tracking or end-of-song handling. Held in memory only.
+    private boolean playbackProbeInFlight = false;
+    // Counts App Remote states that carried a track, so a probe that a fresher App Remote
+    // state overtook is discarded.
+    private int appRemoteTrackStates = 0;
+    // True while the bar shows a Web API reading that App Remote has not yet confirmed.
+    private boolean showingWebSnapshot = false;
 
     //#region Selected-device gating (docs/plans/playback-devices.md §3-4)
     // While a non-selected Spotify Connect device is the active one, the queue is dormant:
@@ -416,6 +428,8 @@ public class PlaybackManager {
         Track remoteTrack = playerState.track;
 
         if (remoteTrack != null) {
+            appRemoteTrackStates++;
+            showingWebSnapshot = false;
             String[] artistNames = new String[remoteTrack.artists.size()];
             for (int i = 0; i < remoteTrack.artists.size(); i++) {
                 artistNames[i] = remoteTrack.artists.get(i).name;
@@ -887,6 +901,92 @@ public class PlaybackManager {
         }
         // The Spotify queue line only applies while the Tunaro queue is active.
         refreshSpotifyUpcoming(true);
+    }
+
+    //#endregion
+
+    //#region Web API current-playback probe
+
+    /**
+     * Reads the current playback over the Web API (alongside App Remote) and, when a track is
+     * loaded on another device, shows it in the bar straight away. Also refreshes the dormant
+     * flag from the device list read in parallel. A call while one is running is dropped.
+     */
+    public void probeCurrentPlayback() {
+        mainHandler.post(() -> {
+            if (playbackProbeInFlight || applicationContext == null) return;
+            playbackProbeInFlight = true;
+            final int statesAtStart = appRemoteTrackStates;
+            final int playRequestAtStart = playRequestGeneration;
+            lastDeviceCheckMs = SystemClock.elapsedRealtime();
+            CurrentPlaybackProbe.run(applicationContext, outcome -> {
+                playbackProbeInFlight = false;
+                if (outcome == null) return;
+                applyDeviceResult(outcome.devices);
+                // App Remote is authoritative: once it has reported a track since
+                // (re)connecting, or reported one or Tunaro started a play since the probe
+                // began, the Web API reading is stale or redundant.
+                boolean overtaken = !awaitingFirstTrackState
+                        || appRemoteTrackStates != statesAtStart
+                        || playRequestGeneration != playRequestAtStart;
+                switch (outcome.decision) {
+                    case OTHER_DEVICE:
+                        if (overtaken) {
+                            Log.d(TAG, "Web playback reading overtaken by App Remote; ignored");
+                        } else {
+                            applyWebSnapshot(outcome);
+                        }
+                        break;
+                    case IDLE:
+                        Log.d(TAG, "Web API: Spotify is idle");
+                        if (!overtaken && !isConnected && isPlaying) {
+                            isPlaying = false;
+                            clock.sync(clock.positionAt(SystemClock.elapsedRealtime()), durationMs, false,
+                                    SystemClock.elapsedRealtime());
+                            stopPositionTracking();
+                            notifyPlaybackStateChanged();
+                        }
+                        break;
+                    default:
+                        // THIS_PHONE / UNKNOWN: App Remote reports it.
+                        break;
+                }
+            });
+        });
+    }
+
+    // Show a Web API reading in the bar through the normal listener paths. Deliberately
+    // leaves the playback brain alone (no Play History, listen tracking, end-of-song timer
+    // or session), and awaitingFirstTrackState stays set, so App Remote's first state is
+    // still only a baseline.
+    private void applyWebSnapshot(CurrentPlaybackProbe.Outcome outcome) {
+        SongModel song = outcome.song;
+        if (song == null) return;
+        SongModel cached = SongCache.getInstance(applicationContext).peekCachedSong(song.getUri());
+        if (cached != null) song = cached;
+        boolean trackChanged = currentSong == null || !song.getUri().equals(currentSong.getUri());
+        boolean wasPlaying = isPlaying;
+        if (trackChanged) {
+            currentSong = song;
+            final SongModel songToStore = song;
+            final DatabaseHelper db = DatabaseHelper.getInstance(applicationContext);
+            dbExecutor.execute(() -> db.upsertSong(songToStore));
+        }
+        long now = SystemClock.elapsedRealtime();
+        currentPositionMs = outcome.progressMs;
+        durationMs = song.getDuration();
+        isPlaying = outcome.playing;
+        clock.sync(currentPositionMs, durationMs, isPlaying, now);
+        showingWebSnapshot = true;
+        Log.i(TAG, "Bar filled from Web API: '" + song.getName() + "' on " + outcome.deviceName
+                + (isPlaying ? " (playing)" : " (paused)"));
+        if (trackChanged || wasPlaying != isPlaying) notifyPlaybackStateChanged();
+        notifyPlaybackPositionChanged();
+        if (isPlaying) {
+            startPositionTracking();
+        } else {
+            stopPositionTracking();
+        }
     }
 
     //#endregion
@@ -1537,7 +1637,7 @@ public class PlaybackManager {
     }
 
     public void startPositionTracking() {
-        if (!isTrackingPosition && isConnected && isPlaying && visibleUiCount > 0) {
+        if (!isTrackingPosition && (isConnected || showingWebSnapshot) && isPlaying && visibleUiCount > 0) {
             isTrackingPosition = true;
             // Force a fresh sync on the first tick.
             lastSyncRequestMs = 0;
