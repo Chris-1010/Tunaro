@@ -127,6 +127,13 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<RecyclerView.View
     }
 
     /**
+     * Cap on rendered local rows. A one-letter query matches most of the library, and
+     * DiffUtil between two lists of thousands of rows stalls the main thread for
+     * seconds; the ranking already puts the best matches first.
+     */
+    static final int MAX_LOCAL_ROWS = 100;
+
+    /**
      * Replace the list, dispatching fine-grained changes. Main thread only.
      *
      * @param local       local (tier 1/2) rows
@@ -136,7 +143,10 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<RecyclerView.View
     public void submit(List<SearchResult> local, List<SearchResult> spotify,
                        @Nullable String footerQuery, boolean footerLoading) {
         List<Item> fresh = new ArrayList<>();
-        if (local != null) for (SearchResult r : local) fresh.add(Item.result(r));
+        if (local != null) {
+            int count = Math.min(local.size(), MAX_LOCAL_ROWS);
+            for (int i = 0; i < count; i++) fresh.add(Item.result(local.get(i)));
+        }
         boolean spotifyRows = spotify != null && !spotify.isEmpty();
         if (spotifyRows) {
             fresh.add(Item.divider());
