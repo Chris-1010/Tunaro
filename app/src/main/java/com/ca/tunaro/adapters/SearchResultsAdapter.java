@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -48,8 +49,11 @@ import java.util.Objects;
  * ({@link QueueSwipeGesture}), tap for SongView, notes/snippet indicators, plus a
  * "Last Listened" line and the playlist dots (covers of the playlists the song is or was
  * in, in the order the engine supplies).
+ *
+ * <p>Below the local rows sits the Spotify (tier 3) section: a dotted divider followed by
+ * the Spotify rows, or the "Search Spotify for '…'" footer row while there are none.
  */
-public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdapter.ViewHolder> {
+public class SearchResultsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     public interface Listener {
         /** Tap on a result row (open SongView). */
@@ -60,7 +64,14 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
 
         /** A queue swipe toggled the result in the queue. */
         void onResultQueueToggled(SearchResult result, boolean added);
+
+        /** Tap on the "Search Spotify for '…'" footer row. */
+        void onSpotifyFooterClick();
     }
+
+    private static final int TYPE_RESULT = 0;
+    private static final int TYPE_DIVIDER = 1;
+    private static final int TYPE_FOOTER = 2;
 
     /** Alpha of a dot for a past (removed) membership. */
     private static final float PAST_DOT_ALPHA = 0.35f;
@@ -68,36 +79,88 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
     // Partial rebind: refresh the now-playing highlight and queued edge only.
     private static final Object PAYLOAD_PLAYBACK = new Object();
 
+    /** One list entry: a result row, the Spotify divider, or the Spotify footer. */
+    static final class Item {
+        final int type;
+        final SearchResult result;
+        final String footerQuery;
+        final boolean footerLoading;
+
+        private Item(int type, SearchResult result, String footerQuery, boolean footerLoading) {
+            this.type = type;
+            this.result = result;
+            this.footerQuery = footerQuery;
+            this.footerLoading = footerLoading;
+        }
+
+        static Item result(SearchResult r) { return new Item(TYPE_RESULT, r, null, false); }
+        static Item divider() { return new Item(TYPE_DIVIDER, null, null, false); }
+        static Item footer(String query, boolean loading) { return new Item(TYPE_FOOTER, null, query, loading); }
+
+        /** Identity across submits. A result keeps its key when it moves between sections. */
+        String key() {
+            switch (type) {
+                case TYPE_RESULT: return "r:" + result.getUri();
+                case TYPE_DIVIDER: return "divider";
+                default: return "footer";
+            }
+        }
+
+        boolean sameContents(Item other) {
+            if (type != other.type) return false;
+            if (type == TYPE_RESULT) return SearchResultsAdapter.sameContents(result, other.result);
+            return Objects.equals(footerQuery, other.footerQuery) && footerLoading == other.footerLoading;
+        }
+    }
+
     private final Listener listener;
-    private List<SearchResult> items = Collections.emptyList();
+    private List<Item> items = Collections.emptyList();
+    private boolean hasSpotifyRows;
 
     public SearchResultsAdapter(Listener listener) {
         this.listener = listener;
     }
 
-    public List<SearchResult> getItems() {
-        return items;
+    /** True when the list currently shows Spotify (tier 3) rows. */
+    public boolean hasSpotifyRows() {
+        return hasSpotifyRows;
     }
 
-    /** Replace the list, dispatching fine-grained changes. Main thread only. */
-    public void submit(List<SearchResult> next) {
-        final List<SearchResult> old = items;
-        final List<SearchResult> fresh = next != null ? new ArrayList<>(next) : Collections.emptyList();
+    /**
+     * Replace the list, dispatching fine-grained changes. Main thread only.
+     *
+     * @param local       local (tier 1/2) rows
+     * @param spotify     tier 3 rows, shown after a dotted divider
+     * @param footerQuery query for the "Search Spotify" footer, or null to hide it
+     */
+    public void submit(List<SearchResult> local, List<SearchResult> spotify,
+                       @Nullable String footerQuery, boolean footerLoading) {
+        List<Item> fresh = new ArrayList<>();
+        if (local != null) for (SearchResult r : local) fresh.add(Item.result(r));
+        boolean spotifyRows = spotify != null && !spotify.isEmpty();
+        if (spotifyRows) {
+            fresh.add(Item.divider());
+            for (SearchResult r : spotify) fresh.add(Item.result(r));
+        }
+        if (footerQuery != null) fresh.add(Item.footer(footerQuery, footerLoading));
+
+        final List<Item> old = items;
         DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
             @Override public int getOldListSize() { return old.size(); }
             @Override public int getNewListSize() { return fresh.size(); }
 
             @Override
             public boolean areItemsTheSame(int o, int n) {
-                return Objects.equals(old.get(o).getUri(), fresh.get(n).getUri());
+                return old.get(o).key().equals(fresh.get(n).key());
             }
 
             @Override
             public boolean areContentsTheSame(int o, int n) {
-                return sameContents(old.get(o), fresh.get(n));
+                return old.get(o).sameContents(fresh.get(n));
             }
         });
         items = fresh;
+        hasSpotifyRows = spotifyRows;
         diff.dispatchUpdatesTo(this);
     }
 
@@ -125,22 +188,37 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
         return "Last Listened: " + DatabaseHelper.getRelativeTimeDescription(new Date(epochMs));
     }
 
+    @Override
+    public int getItemViewType(int position) {
+        return items.get(position).type;
+    }
+
     @NonNull
     @Override
-    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.search_result_row, parent, false);
-        return new ViewHolder(view);
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        LayoutInflater inflater = LayoutInflater.from(parent.getContext());
+        if (viewType == TYPE_DIVIDER) {
+            return new StaticHolder(inflater.inflate(R.layout.search_spotify_divider, parent, false));
+        }
+        if (viewType == TYPE_FOOTER) {
+            return new FooterHolder(inflater.inflate(R.layout.search_spotify_footer, parent, false));
+        }
+        return new ViewHolder(inflater.inflate(R.layout.search_result_row, parent, false));
     }
 
     @Override
-    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-        holder.bind(items.get(position));
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+        Item item = items.get(position);
+        if (holder instanceof ViewHolder) ((ViewHolder) holder).bind(item.result);
+        else if (holder instanceof FooterHolder) ((FooterHolder) holder).bind(item);
     }
 
     @Override
-    public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position, @NonNull List<Object> payloads) {
         if (!payloads.isEmpty() && allPlayback(payloads)) {
-            holder.bindPlaybackState(items.get(position).getSong());
+            if (holder instanceof ViewHolder) {
+                ((ViewHolder) holder).bindPlaybackState(items.get(position).result.getSong());
+            }
             return;
         }
         onBindViewHolder(holder, position);
@@ -158,7 +236,32 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
 
     @Nullable
     private SearchResult resultAt(int position) {
-        return position >= 0 && position < items.size() ? items.get(position) : null;
+        if (position < 0 || position >= items.size()) return null;
+        return items.get(position).result;
+    }
+
+    /** Dotted divider before the Spotify rows; nothing to bind. */
+    static class StaticHolder extends RecyclerView.ViewHolder {
+        StaticHolder(@NonNull View itemView) { super(itemView); }
+    }
+
+    /** "Search Spotify for '…' →", with a small progress indicator while the call runs. */
+    class FooterHolder extends RecyclerView.ViewHolder {
+        private final TextView label;
+        private final ProgressBar progress;
+
+        FooterHolder(@NonNull View itemView) {
+            super(itemView);
+            label = itemView.findViewById(R.id.spotify_footer_label);
+            progress = itemView.findViewById(R.id.spotify_footer_progress);
+            itemView.setOnClickListener(v -> { if (listener != null) listener.onSpotifyFooterClick(); });
+        }
+
+        void bind(Item item) {
+            label.setText(itemView.getContext().getString(R.string.search_spotify_footer, item.footerQuery.trim()));
+            progress.setVisibility(item.footerLoading ? View.VISIBLE : View.INVISIBLE);
+            itemView.setEnabled(!item.footerLoading);
+        }
     }
 
     class ViewHolder extends RecyclerView.ViewHolder {

@@ -3,8 +3,11 @@ package com.ca.tunaro.activites;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -29,9 +32,13 @@ import com.ca.tunaro.adapters.SearchResultsAdapter;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.search.KnownSongRecorder;
 import com.ca.tunaro.search.SearchEntry;
 import com.ca.tunaro.search.SearchIndex;
 import com.ca.tunaro.search.SearchResult;
+import com.ca.tunaro.search.SpotifySearchController;
+import com.ca.tunaro.search.SpotifySection;
+import com.ca.tunaro.search.SpotifyTrackSearcher;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.SearchItemAnimator;
 import com.ca.tunaro.utils.SecurePrefs;
@@ -87,6 +94,12 @@ public class HomeActivity extends BaseActivity {
     private SearchIndex searchIndex;
     /** Song last opened from a result, refreshed in the index on return. */
     private String lastOpenedUri;
+    /** Local (tier 1/2) rows for the current query and chips. */
+    private List<SearchResult> localResults = Collections.emptyList();
+    private SpotifySearchController spotifySearch;
+    private final SpotifySection spotifySection = new SpotifySection();
+    /** True while runSearch hands the query to the controller; its callbacks skip rendering. */
+    private boolean searchBatching;
     /** Song the result rows last highlighted as now playing. */
     private String highlightedUri;
 
@@ -116,6 +129,7 @@ public class HomeActivity extends BaseActivity {
         setupSearchBarPosition();
         setupSearch();
         setupResults();
+        setupSpotifySearch();
         buildSearchIndex();
     }
 
@@ -133,6 +147,12 @@ public class HomeActivity extends BaseActivity {
         super.onPause();
         // Search state is kept, but it comes back with the keyboard closed.
         if (inSearch) dropKeyboardAndFocus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (spotifySearch != null) spotifySearch.cancel();
+        super.onDestroy();
     }
 
     private void setupProfileImage() {
@@ -263,6 +283,9 @@ public class HomeActivity extends BaseActivity {
         searchInput.setText("");
         detailsChip.setChecked(false);
         snippetChip.setChecked(false);
+        spotifySearch.cancel();
+        spotifySearch.clearCache();
+        spotifySection.reset();
 
         animateBarTo(homeOffset(), BAR_EXIT_MS);
 
@@ -329,9 +352,20 @@ public class HomeActivity extends BaseActivity {
         runSearch();
     }
 
-    /** The keyboard's Search key. */
+    /** The keyboard's Search key: forces the Spotify search, then closes the keyboard. */
     private void onImeSearch() {
+        forceSpotifySearch();
         dropKeyboardAndFocus();
+    }
+
+    /** Footer row or keyboard Search key: search Spotify now (no-op when a chip is on). */
+    private void forceSpotifySearch() {
+        if (!inSearch || spotifySearch == null || spotifySection.isLoading()) return;
+        spotifySearch.forceSearch(currentQuery(), localResults, anyChipChecked());
+    }
+
+    private boolean anyChipChecked() {
+        return detailsChip.isChecked() || snippetChip.isChecked();
     }
 
     private String currentQuery() {
@@ -347,6 +381,7 @@ public class HomeActivity extends BaseActivity {
             @Override public void onResultQueueToggled(SearchResult result, boolean added) {
                 onResultQueued(result, added);
             }
+            @Override public void onSpotifyFooterClick() { forceSpotifySearch(); }
         });
         resultsAnimator = new SearchItemAnimator(dp(24));
         searchResults.setLayoutManager(new LinearLayoutManager(this));
@@ -358,6 +393,38 @@ public class HomeActivity extends BaseActivity {
                 if (newState == RecyclerView.SCROLL_STATE_DRAGGING) dropKeyboardAndFocus();
             }
         });
+    }
+
+    private void setupSpotifySearch() {
+        final Handler handler = new Handler(Looper.getMainLooper());
+        SpotifySearchController.Delayer delayer = (task, delayMs) -> {
+            handler.postDelayed(task, delayMs);
+            return () -> handler.removeCallbacks(task);
+        };
+        spotifySearch = new SpotifySearchController(new SpotifyTrackSearcher(), delayer, handler::post,
+                new SpotifySearchController.Listener() {
+                    @Override public void onSpotifyLoading(String query) {
+                        spotifySection.onLoading(query);
+                        renderResults();
+                    }
+
+                    @Override public void onSpotifyResults(String query, List<SearchResult> results) {
+                        spotifySection.onResults(query, results);
+                        renderResults();
+                    }
+
+                    @Override public void onSpotifyCleared(String query) {
+                        spotifySection.onCleared(query);
+                        renderResults();
+                    }
+
+                    @Override public void onSpotifyFailed(String query, Throwable error) {
+                        Log.w(TAG, "Spotify search failed", error);
+                        spotifySection.onFailed(query);
+                        renderResults();
+                        if (inSearch) showMessage(getString(R.string.search_spotify_failed));
+                    }
+                });
     }
 
     private void buildSearchIndex() {
@@ -378,29 +445,52 @@ public class HomeActivity extends BaseActivity {
      */
     private void runSearch() {
         if (searchIndex == null) return; // re-run once the index lands
-        List<SearchResult> results = inSearch
-                ? searchIndex.search(currentQuery(), detailsChip.isChecked(), snippetChip.isChecked())
-                : Collections.emptyList();
-        showResults(results);
-        // Tier 3 (Spotify) plugs in here: SpotifySearchController.onQueryChanged(query, results, anyChip).
+        String query = currentQuery();
+        boolean anyChip = anyChipChecked();
+        localResults = inSearch
+                ? searchIndex.search(query, detailsChip.isChecked(), snippetChip.isChecked())
+                : Collections.<SearchResult>emptyList();
+        if (inSearch) {
+            spotifySection.onQueryChanged(query, anyChip);
+            // The controller answers synchronously (cleared or cached rows) and may schedule
+            // the debounced automatic search; render once after it.
+            searchBatching = true;
+            try {
+                spotifySearch.onQueryChanged(query, localResults, anyChip);
+            } finally {
+                searchBatching = false;
+            }
+        } else {
+            spotifySearch.cancel();
+            spotifySection.reset();
+        }
+        renderResults();
     }
 
-    private void showResults(List<SearchResult> results) {
+    /** Pushes the local rows and the Spotify section to the list. */
+    private void renderResults() {
+        if (searchBatching) return;
+        List<SearchResult> spotifyRows = spotifySection.getRows();
+        String footerQuery = spotifySection.showFooter() ? spotifySection.getQuery() : null;
         boolean wasEmpty = resultsAdapter.getItemCount() == 0;
-        boolean nowEmpty = results.isEmpty();
+        boolean nowEmpty = localResults.isEmpty() && spotifyRows.isEmpty() && footerQuery == null;
         if (wasEmpty && nowEmpty) return;
-        if (wasEmpty) {
+        if (wasEmpty || (!resultsAdapter.hasSpotifyRows() && !spotifyRows.isEmpty())) {
+            // First rows, or Spotify rows arriving: staggered slide-up (kept rows stay put).
             resultsAnimator.setMode(SearchItemAnimator.Mode.ENTER);
-            searchResults.scrollToPosition(0);
+            if (wasEmpty) searchResults.scrollToPosition(0);
         } else if (nowEmpty) {
             resultsAnimator.setMode(SearchItemAnimator.Mode.EXIT);
         } else {
             resultsAnimator.setMode(SearchItemAnimator.Mode.UPDATE);
         }
-        resultsAdapter.submit(results);
+        resultsAdapter.submit(localResults, spotifyRows, footerQuery, spotifySection.isLoading());
     }
 
     private void openResult(SearchResult result) {
+        // A tier 3 song becomes known on open. SongView fetches and stores the full track
+        // itself when the row is not in the database yet, so the write can run alongside.
+        recordInteraction(result);
         lastOpenedUri = result.getUri();
         SelectedSongHolder.getInstance().setSelectedSong(result.getSong());
         Intent intent = new Intent(this, SongView.class);
@@ -408,8 +498,14 @@ public class HomeActivity extends BaseActivity {
         startActivity(intent);
     }
 
+    /** Makes a tier 3 result a known song (no-op for local rows). */
+    private void recordInteraction(SearchResult result) {
+        KnownSongRecorder.forApp(this).recordInteraction(result, searchIndex);
+    }
+
     /** Album cover tap: play only this song, with nothing queued after it. */
     private void playResult(SearchResult result) {
+        recordInteraction(result);
         lastOpenedUri = result.getUri();
         SongModel song = result.getSong();
         PlaybackManager pm = PlaybackManager.getInstance();
@@ -423,6 +519,7 @@ public class HomeActivity extends BaseActivity {
 
     /** A queue swipe on a result row added or removed the song. */
     private void onResultQueued(SearchResult result, boolean added) {
+        if (added) recordInteraction(result);
         showMessage(added ? "Added to queue" : "Removed from queue");
     }
 

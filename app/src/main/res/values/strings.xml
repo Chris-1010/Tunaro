@@ -92,6 +92,8 @@
     <string name="home_search_hint">Search</string>
     <string name="search_chip_details">Details</string>
     <string name="search_chip_snippet">Snippet</string>
+    <string name="search_spotify_footer">Search Spotify for \'%1$s\' →</string>
+    <string name="search_spotify_failed">Couldn\'t search Spotify</string>
     <!-- Accessibility descriptions -->
     <string name="cd_play_pause">Play or pause</string>
     <string name="cd_device_warning">Queue paused: playing on another device. Tap for details</string>
