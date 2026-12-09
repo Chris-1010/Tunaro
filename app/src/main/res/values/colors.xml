@@ -61,4 +61,6 @@
     <!-- Details chip / notes indicator (orange) and Snippet chip (green). -->
     <color name="search_details">#F79A62</color>
     <color name="search_snippet">#32CD32</color>
+    <!-- Thin border on an archived playlist's dot in a search row. -->
+    <color name="playlist_dot_archived_border">#FF4A4A4A</color>
 </resources>

@@ -31,4 +31,8 @@
     <dimen name="search_bar_height">52dp</dimen>
     <dimen name="search_bar_radius">26dp</dimen>
     <dimen name="search_bar_bottom_margin">64dp</dimen>
+    <!-- Search row playlist dots. -->
+    <dimen name="playlist_dot_size">22dp</dimen>
+    <dimen name="playlist_dot_gap">4dp</dimen>
+    <dimen name="playlist_dot_border">1dp</dimen>
 </resources>

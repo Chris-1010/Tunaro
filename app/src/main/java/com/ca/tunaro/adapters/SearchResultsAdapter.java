@@ -6,8 +6,10 @@ import android.graphics.Outline;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Gravity;
 import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -23,8 +25,13 @@ import com.ca.tunaro.R;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.search.PlaylistMembership;
 import com.ca.tunaro.search.SearchResult;
 import com.ca.tunaro.utils.ImageLoads;
+import com.ca.tunaro.utils.PlaylistDots;
+import com.google.android.material.imageview.ShapeableImageView;
+import com.google.android.material.shape.RelativeCornerSize;
+import com.google.android.material.shape.ShapeAppearanceModel;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -39,7 +46,8 @@ import java.util.Objects;
  *
  * <p>Rows look and behave like playlist song rows: marquee title/artist, queue swipe
  * ({@link QueueSwipeGesture}), tap for SongView, notes/snippet indicators, plus a
- * "Last Listened" line.
+ * "Last Listened" line and the playlist dots (covers of the playlists the song is or was
+ * in, in the order the engine supplies).
  */
 public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdapter.ViewHolder> {
 
@@ -53,6 +61,9 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
         /** A queue swipe toggled the result in the queue. */
         void onResultQueueToggled(SearchResult result, boolean added);
     }
+
+    /** Alpha of a dot for a past (removed) membership. */
+    private static final float PAST_DOT_ALPHA = 0.35f;
 
     // Partial rebind: refresh the now-playing highlight and queued edge only.
     private static final Object PAYLOAD_PLAYBACK = new Object();
@@ -162,6 +173,11 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
         private final TextView title;
         private final TextView artist;
         private final TextView info;
+        private final LinearLayout dotsRow;
+        private final ShapeableImageView[] dots = new ShapeableImageView[PlaylistDots.MAX_DOTS];
+        private final TextView moreDot;
+        private final int dotSizePx;
+        private final float dotBorderPx;
         private final QueueSwipeGesture swipe;
         private final int rowColor;
         private final int activeRowColor;
@@ -181,6 +197,11 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
             info = itemView.findViewById(R.id.contextualInfoView);
             rowColor = ContextCompat.getColor(context, R.color.surface);
             activeRowColor = ContextCompat.getColor(context, R.color.active_surface);
+            dotsRow = itemView.findViewById(R.id.playlistDots);
+            dotSizePx = context.getResources().getDimensionPixelSize(R.dimen.playlist_dot_size);
+            dotBorderPx = context.getResources().getDimension(R.dimen.playlist_dot_border);
+            for (int i = 0; i < dots.length; i++) dots[i] = addCoverDot(i > 0);
+            moreDot = addMoreDot();
 
             // Clip overlays (queued edge, swipe overlay) to the cover's rounded corners.
             final float radius = 8 * context.getResources().getDisplayMetrics().density;
@@ -256,7 +277,76 @@ public class SearchResultsAdapter extends RecyclerView.Adapter<SearchResultsAdap
             info.setVisibility(line != null ? View.VISIBLE : View.GONE);
             info.setText(line);
 
+            bindDots(result.getMemberships());
             bindPlaybackState(song);
+        }
+
+        private ShapeableImageView addCoverDot(boolean gapBefore) {
+            ShapeableImageView dot = new ShapeableImageView(context);
+            dot.setLayoutParams(dotParams(gapBefore));
+            dot.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            dot.setShapeAppearanceModel(ShapeAppearanceModel.builder()
+                    .setAllCornerSizes(new RelativeCornerSize(0.5f)).build());
+            // Half the stroke falls outside the image; pad so the border is never clipped
+            // and every dot keeps the same image size, bordered or not.
+            int pad = Math.round(dotBorderPx / 2f);
+            dot.setPadding(pad, pad, pad, pad);
+            dot.setStrokeColor(ColorStateList.valueOf(
+                    ContextCompat.getColor(context, R.color.playlist_dot_archived_border)));
+            dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            dot.setVisibility(View.GONE);
+            dotsRow.addView(dot);
+            return dot;
+        }
+
+        private TextView addMoreDot() {
+            TextView more = new TextView(context);
+            more.setLayoutParams(dotParams(true));
+            more.setBackgroundResource(R.drawable.playlist_dot_more);
+            more.setGravity(Gravity.CENTER);
+            more.setIncludeFontPadding(false);
+            more.setTextColor(ContextCompat.getColor(context, R.color.black));
+            more.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
+            more.setVisibility(View.GONE);
+            dotsRow.addView(more);
+            return more;
+        }
+
+        private LinearLayout.LayoutParams dotParams(boolean gapBefore) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dotSizePx, dotSizePx);
+            if (gapBefore) {
+                lp.setMarginStart(context.getResources().getDimensionPixelSize(R.dimen.playlist_dot_gap));
+            }
+            return lp;
+        }
+
+        // Up to three playlist covers, then "+N". Past memberships are dimmed; archived
+        // playlists get a thin dark-grey border; live, non-archived ones have none.
+        private void bindDots(List<PlaylistMembership> memberships) {
+            int total = memberships != null ? memberships.size() : 0;
+            int visible = PlaylistDots.visibleDots(total);
+            for (int i = 0; i < dots.length; i++) {
+                ShapeableImageView dot = dots[i];
+                if (i >= visible) {
+                    Glide.with(context).clear(dot);
+                    dot.setVisibility(View.GONE);
+                    continue;
+                }
+                PlaylistMembership m = memberships.get(i);
+                dot.setVisibility(View.VISIBLE);
+                dot.setAlpha(m.isLive() ? 1f : PAST_DOT_ALPHA);
+                dot.setStrokeWidth(m.isArchived() ? dotBorderPx : 0f);
+                Glide.with(context)
+                        .load(PlaylistDots.smallImageUrl(m.getImageUrl()))
+                        .apply(ImageLoads.thumbnailPx(dotSizePx))
+                        .placeholder(R.drawable.playlist_dot_placeholder)
+                        .error(R.drawable.playlist_dot_placeholder)
+                        .into(dot);
+            }
+            String label = PlaylistDots.overflowLabel(total);
+            moreDot.setVisibility(label != null ? View.VISIBLE : View.GONE);
+            moreDot.setText(label);
+            dotsRow.setVisibility(total > 0 ? View.VISIBLE : View.GONE);
         }
 
         // Now-playing highlight and the queued edge on the album cover.

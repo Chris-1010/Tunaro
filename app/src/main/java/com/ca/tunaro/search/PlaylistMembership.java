@@ -1,6 +1,7 @@
 package com.ca.tunaro.search;
 
 import java.util.Comparator;
+import java.util.Objects;
 
 /** One playlist a known song is or was in, as a search row's playlist dot shows it. */
 public final class PlaylistMembership {
@@ -26,6 +27,22 @@ public final class PlaylistMembership {
     public boolean isArchived() { return archived; }
     /** Epoch millis the song was added, or null when unknown. */
     public Long getAddedAt() { return addedAt; }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof PlaylistMembership)) return false;
+        PlaylistMembership m = (PlaylistMembership) o;
+        return live == m.live && archived == m.archived
+                && Objects.equals(playlistId, m.playlistId)
+                && Objects.equals(imageUrl, m.imageUrl)
+                && Objects.equals(addedAt, m.addedAt);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(playlistId, imageUrl, live, archived, addedAt);
+    }
 
     /** Live first, each group most recently added first (unknown dates last), then by id. */
     public static final Comparator<PlaylistMembership> DISPLAY_ORDER = (a, b) -> {
