@@ -25,4 +25,10 @@
     <dimen name="text_body">16sp</dimen>
     <dimen name="text_body_small">14sp</dimen>
     <dimen name="text_caption">12sp</dimen>
+    <!-- Home screen. -->
+    <dimen name="home_card_size">150dp</dimen>
+    <dimen name="home_card_icon">56dp</dimen>
+    <dimen name="search_bar_height">52dp</dimen>
+    <dimen name="search_bar_radius">26dp</dimen>
+    <dimen name="search_bar_bottom_margin">64dp</dimen>
 </resources>

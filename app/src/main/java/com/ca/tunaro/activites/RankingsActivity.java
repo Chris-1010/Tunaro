@@ -23,7 +23,6 @@ import com.ca.tunaro.utils.StateMessage;
 import com.ca.tunaro.adapters.RankingsSnippetAdapter;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.fragments.RankingPlaylistSheet;
-import com.ca.tunaro.interfaces.Library_RecyclerViewInterface;
 import com.ca.tunaro.models.PlaylistModel;
 import com.ca.tunaro.models.RankedSong;
 import com.ca.tunaro.models.RankingGame;
@@ -47,7 +46,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class RankingsActivity extends BaseActivity implements Library_RecyclerViewInterface {
+public class RankingsActivity extends BaseActivity implements RankingsLeaderboardAdapter.OnItemClickListener {
     private static final String TAG = "RankingsActivity";
 
     // Where a snippet-less preview starts — roughly into the song, not the intro.

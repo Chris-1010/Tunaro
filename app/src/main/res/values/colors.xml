@@ -54,4 +54,11 @@
     <color name="splash_gradient_start">@color/brand_blue</color>
     <color name="splash_gradient_center">#0B3C7A</color>
     <color name="splash_gradient_end">@color/brand_teal</color>
+
+    <!-- Home search. -->
+    <color name="search_field">#D9D9D9</color>
+    <color name="search_field_text">#111111</color>
+    <!-- Details chip / notes indicator (orange) and Snippet chip (green). -->
+    <color name="search_details">#F79A62</color>
+    <color name="search_snippet">#32CD32</color>
 </resources>
