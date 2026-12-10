@@ -1903,30 +1903,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return result;
     }
 
-    /**
-     * Of the given variant URIs, the subset that is actively (not removed) linked to the
-     * playlist. Used on untick to remove every variant of the recording that's present.
-     */
-    public List<String> getActiveVariantsInPlaylist(List<String> variantUris, String playlistId) {
-        List<String> result = new ArrayList<>();
-        if (variantUris == null || variantUris.isEmpty()) return result;
-        String placeholders = SqlUtils.placeholders(variantUris.size());
-        String[] args = new String[variantUris.size() + 1];
-        for (int i = 0; i < variantUris.size(); i++) args[i] = variantUris.get(i);
-        args[variantUris.size()] = playlistId;
-        SQLiteDatabase db = this.getReadableDatabase();
-        Cursor cursor = db.rawQuery(
-                "SELECT " + COLUMN_SPOTIFY_URI + " FROM " + TABLE_SONG_PLAYLISTS +
-                        " WHERE " + COLUMN_SPOTIFY_URI + " IN (" + placeholders + ")" +
-                        " AND " + COLUMN_PLAYLIST_ID + " = ? AND " + COLUMN_REMOVED_AT + " IS NULL",
-                args);
-        if (cursor.moveToFirst()) {
-            do { result.add(cursor.getString(0)); } while (cursor.moveToNext());
-        }
-        cursor.close();
-        return result;
-    }
-
     public List<PlaylistLink> getPlaylistsForSong(String spotifyUri) {
         List<PlaylistLink> result = new ArrayList<>();
         SQLiteDatabase db = this.getReadableDatabase();
