@@ -151,16 +151,22 @@ public class SongDetailsFragment extends Fragment {
             variantsRow.setOnClickListener(v -> openVariantPicker(otherUris));
         }
 
-        // First seen + song ID footer
+        // First seen + song ID footer. Models built from Spotify API responses carry no
+        // created_at, so those read it from the DB in loadDetailsAsync().
+        bindFirstSeen(song.getCreatedAt());
+        TextView songIdView = rootView.findViewById(R.id.song_id_value);
+        songIdView.setText(song.getId());
+    }
+
+    private void bindFirstSeen(String createdAt) {
         TextView firstSeenView = rootView.findViewById(R.id.first_seen_value);
-        String createdAt = formatAbsoluteDate(song.getCreatedAt());
-        if (createdAt != null && !createdAt.equals("Unknown")) {
-            firstSeenView.setText(getString(R.string.first_seen_value, createdAt));
+        String formatted = formatFirstSeen(createdAt);
+        if (formatted != null) {
+            firstSeenView.setText(getString(R.string.first_seen_value, formatted));
+            firstSeenView.setVisibility(View.VISIBLE);
         } else {
             firstSeenView.setVisibility(View.GONE);
         }
-        TextView songIdView = rootView.findViewById(R.id.song_id_value);
-        songIdView.setText(song.getId());
     }
 
     private boolean hasVariants() {
@@ -180,9 +186,11 @@ public class SongDetailsFragment extends Fragment {
         final boolean variants = hasVariants();
         final List<String> uris = variants ? new ArrayList<>(variantUris) : null;
         final String songId = song.getId();
+        final String knownCreatedAt = song.getCreatedAt();
         final View boundRoot = rootView;
         AppExecutors.io().execute(() -> {
             int popularity = variants ? dbHelper.getMaxPopularityForUris(uris) : -1;
+            String createdAt = knownCreatedAt != null ? knownCreatedAt : dbHelper.getSongCreatedAt(songId);
             List<String> history = variants
                     ? dbHelper.getListenHistoryForUris(uris)
                     : dbHelper.getListenHistory(songId);
@@ -191,6 +199,7 @@ public class SongDetailsFragment extends Fragment {
             mainHandler.post(() -> {
                 if (!isAdded() || getView() != boundRoot) return;
                 if (variants) bindPopularity(popularity);
+                if (knownCreatedAt == null) bindFirstSeen(createdAt);
                 bindListeningHistory(total, grouped);
             });
         });
@@ -356,17 +365,27 @@ public class SongDetailsFragment extends Fragment {
         return releaseDate;
     }
 
-    private String formatAbsoluteDate(String utcTimestamp) {
-        if (utcTimestamp == null || utcTimestamp.isEmpty()) return "Unknown";
-        try {
-            java.text.SimpleDateFormat inFmt = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
+    /** A stored UTC timestamp as local time, e.g. "10 Dec 2026 12:41pm", or null when unusable. */
+    static String formatFirstSeen(String utcTimestamp) {
+        return formatFirstSeen(utcTimestamp, java.util.TimeZone.getDefault());
+    }
+
+    static String formatFirstSeen(String utcTimestamp, java.util.TimeZone zone) {
+        if (utcTimestamp == null || utcTimestamp.isEmpty()) return null;
+        // Older rows were written without milliseconds.
+        String[] patterns = {"yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'"};
+        for (String pattern : patterns) {
+            java.text.SimpleDateFormat inFmt = new java.text.SimpleDateFormat(pattern, java.util.Locale.US);
             inFmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-            java.util.Date date = inFmt.parse(utcTimestamp);
-            java.text.SimpleDateFormat outFmt = new java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US);
-            return outFmt.format(date);
-        } catch (Exception e) {
-            return utcTimestamp;
+            inFmt.setLenient(false);
+            java.text.ParsePosition pos = new java.text.ParsePosition(0);
+            java.util.Date date = inFmt.parse(utcTimestamp, pos);
+            if (date == null || pos.getIndex() != utcTimestamp.length()) continue;
+            java.text.SimpleDateFormat outFmt = new java.text.SimpleDateFormat("d MMM yyyy h:mma", java.util.Locale.US);
+            outFmt.setTimeZone(zone);
+            return outFmt.format(date).replace("AM", "am").replace("PM", "pm");
         }
+        return null;
     }
 
     private String capitalise(String text) {

@@ -1739,6 +1739,16 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 new String[]{spotifyUri, playlistId});
     }
 
+    /** When Tunaro first saw this song (its created_at), or null when the song is not stored. */
+    public String getSongCreatedAt(String spotifyUri) {
+        SQLiteDatabase db = this.getReadableDatabase();
+        try (Cursor cursor = db.rawQuery(
+                "SELECT " + COLUMN_CREATED_AT + " FROM " + TABLE_SONGS + " WHERE " + COLUMN_SPOTIFY_URI + " = ?",
+                new String[]{spotifyUri})) {
+            return cursor.moveToFirst() ? cursor.getString(0) : null;
+        }
+    }
+
     public List<String> getPlaylistIdsForSong(String spotifyUri) {
         List<String> ids = new ArrayList<>();
         SQLiteDatabase db = this.getReadableDatabase();
