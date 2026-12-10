@@ -483,7 +483,7 @@ public class PlaylistSetup {
         dbHelper.upsertFullTrack(track, songModel);
     }
 
-    private static SongModel createSongModelFromTrack(Track track) {
+    public static SongModel createSongModelFromTrack(Track track) {
         AlbumSimplified trackAlbum = track.getAlbum();
         Image[] images = trackAlbum != null ? trackAlbum.getImages() : null;
         String imageUrl = images != null && images.length > 0 ? images[0].getUrl() : "";

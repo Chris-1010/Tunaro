@@ -615,6 +615,11 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
         if (data.rankInfo != null) adapter.updateRankInfoMap(data.rankInfo);
         adapter.updateSortContext(sortOption);
         adapter.updateSongs(songs);
+        // A new order or filter always starts at the top. updateSongs dispatches its diff
+        // synchronously, so this lands after the new order is applied and overrides the
+        // diff's default of keeping the previously visible row anchored.
+        recyclerView.stopScroll();
+        recyclerView.scrollToPosition(0);
         queueLineDecoration.setQueueMatchesDisplay(false);
         if (isSearchResult) showNoMatches(songs.isEmpty());
     }

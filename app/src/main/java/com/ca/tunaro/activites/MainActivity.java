@@ -544,9 +544,11 @@ public class MainActivity extends AppCompatActivity {
         }, executor);
     }
 
-    // Seeds the queue's dormant flag (is a non-selected device playing?) at launch.
+    // Seeds the queue's dormant flag (is a non-selected device playing?) at launch and,
+    // alongside App Remote, reads GET /me/player so playback on another device shows in
+    // the bar straight away. Runs once the token has been refreshed.
     private void performInitialDeviceCheck() {
-        PlaybackManager.getInstance().refreshDeviceState();
+        PlaybackManager.getInstance().probeCurrentPlayback();
     }
 
     private void performAutomaticFetch() {

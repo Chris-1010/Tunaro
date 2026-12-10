@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Footer row offering a Spotify search for the query; the progress indicator
+     shows while the call is in flight. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/space_md"
+    android:background="?attr/selectableItemBackground"
+    android:gravity="center"
+    android:minHeight="48dp"
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/space_md"
+    android:paddingEnd="@dimen/space_md">
+
+    <TextView
+        android:id="@+id/spotify_footer_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="middle"
+        android:singleLine="true"
+        android:textColor="@color/accent_muted"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        tools:text="Search Spotify for 'house' →" />
+
+    <ProgressBar
+        android:id="@+id/spotify_footer_progress"
+        style="?android:attr/progressBarStyleSmall"
+        android:layout_width="14dp"
+        android:layout_height="14dp"
+        android:layout_marginStart="@dimen/space_sm"
+        android:indeterminateTint="@color/accent_muted"
+        android:visibility="invisible" />
+
+</LinearLayout>

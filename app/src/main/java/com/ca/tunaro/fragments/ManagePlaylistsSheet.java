@@ -20,6 +20,7 @@ import android.content.Context;
 
 import com.ca.tunaro.R;
 import com.ca.tunaro.utils.AppExecutors;
+import com.ca.tunaro.utils.PlaylistRemoval;
 import com.ca.tunaro.utils.UiFeedback;
 import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.adapters.ManagablePlaylistAdapter;
@@ -28,6 +29,9 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.button.MaterialButton;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+
+import se.michaelthelin.spotify.model_objects.specification.PlaylistTrack;
+import se.michaelthelin.spotify.model_objects.specification.Track;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -241,33 +245,70 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
                 });
     }
 
+    /** Playlist items read per request while resolving what to remove. */
+    private static final int REMOVAL_PAGE_SIZE = 50;
+
     /**
-     * Removes every variant URI actually present in the playlist (one API call), then
-     * marks each removed variant in the local DB. This handles the case where more than
-     * one variant of the same recording is in the playlist.
+     * Removes every version of the song present in the playlist (one API call), then marks the
+     * removed links in the local DB. The playlist is read live first, because the URI stored in
+     * it can differ from every URI Tunaro knows: see {@link PlaylistRemoval}.
      */
     private CompletableFuture<Void> removeFromPlaylist(MainActivity mainActivity, DatabaseHelper db,
                                                        String playlistId) {
-        // Look up the linked variants off the main thread before calling Spotify.
-        return CompletableFuture.supplyAsync(
-                () -> db.getActiveVariantsInPlaylist(variantUris, playlistId), AppExecutors.io())
-                .thenCompose(variantsInPlaylist -> {
-                    // Fall back to the displayed URI when there is no record of which variants are linked.
-                    if (variantsInPlaylist.isEmpty()) variantsInPlaylist.add(songUri);
+        final List<String> versions = new ArrayList<>(variantUris);
+        if (!versions.contains(songUri)) versions.add(songUri);
+
+        return fetchPlaylistItems(mainActivity, playlistId, 0, new ArrayList<>())
+                .thenCompose(items -> {
+                    PlaylistRemoval.Plan plan = PlaylistRemoval.plan(items, versions);
+                    // Not in the playlist on Spotify: only the local links are stale.
+                    if (plan.spotifyUris.isEmpty()) {
+                        return CompletableFuture.runAsync(() -> {
+                            for (String uri : versions) db.markSongRemovedFromPlaylist(uri, playlistId);
+                        }, AppExecutors.io());
+                    }
 
                     JsonArray tracks = new JsonArray();
-                    for (String uri : variantsInPlaylist) {
+                    for (String uri : plan.spotifyUris) {
                         JsonObject obj = new JsonObject();
                         obj.addProperty("uri", uri);
                         tracks.add(obj);
                     }
-
-                    final List<String> removedUris = variantsInPlaylist;
                     return mainActivity.executeWithTokenRefresh(
                             () -> mainActivity.getSpotifyApi().removeItemsFromPlaylist(playlistId, tracks).build())
                             .thenAccept(snapshot -> {
-                                for (String uri : removedUris) db.markSongRemovedFromPlaylist(uri, playlistId);
+                                for (String uri : plan.localUris) db.markSongRemovedFromPlaylist(uri, playlistId);
+                                for (String uri : versions) db.markSongRemovedFromPlaylist(uri, playlistId);
                             });
+                });
+    }
+
+    /** Reads every track item of the playlist, page by page, with relinking info. */
+    private static CompletableFuture<List<PlaylistRemoval.Item>> fetchPlaylistItems(
+            MainActivity mainActivity, String playlistId, int offset, List<PlaylistRemoval.Item> acc) {
+        return mainActivity.executeWithTokenRefresh(
+                () -> mainActivity.getSpotifyApi().getPlaylistsItems(playlistId)
+                        .setQueryParameter("market", "from_token")
+                        .fields("items(track(type,uri,linked_from(uri))),total")
+                        .offset(offset)
+                        .limit(REMOVAL_PAGE_SIZE)
+                        .build())
+                .thenCompose(page -> {
+                    PlaylistTrack[] pageItems = page.getItems();
+                    if (pageItems != null) {
+                        for (PlaylistTrack item : pageItems) {
+                            if (!(item.getTrack() instanceof Track)) continue;
+                            Track track = (Track) item.getTrack();
+                            String linkedFrom = track.getLinkedFrom() != null ? track.getLinkedFrom().getUri() : null;
+                            acc.add(new PlaylistRemoval.Item(track.getUri(), linkedFrom));
+                        }
+                    }
+                    int next = offset + REMOVAL_PAGE_SIZE;
+                    Integer total = page.getTotal();
+                    boolean more = pageItems != null && pageItems.length > 0 && total != null && next < total;
+                    return more
+                            ? fetchPlaylistItems(mainActivity, playlistId, next, acc)
+                            : CompletableFuture.completedFuture(acc);
                 });
     }
 

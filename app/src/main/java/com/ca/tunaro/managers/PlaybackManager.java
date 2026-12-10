@@ -16,6 +16,8 @@ import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongSnippet;
 import com.ca.tunaro.services.PlaybackService;
+import com.ca.tunaro.utils.CurrentPlaybackDecision;
+import com.ca.tunaro.utils.CurrentPlaybackProbe;
 import com.ca.tunaro.utils.DeviceChecker;
 import com.ca.tunaro.utils.DeviceSelection;
 import com.ca.tunaro.utils.PlaybackDevices;
@@ -61,6 +63,16 @@ public class PlaybackManager {
     private int connectRetryCount = 0;
     private final Handler connectHandler = new Handler(Looper.getMainLooper());
     private Runnable connectTimeoutRunnable;
+    // Set once the app has asked for an App Remote connection (a signed-in session), so a
+    // dropped connection may be restored without the user's involvement.
+    private boolean connectRequested = false;
+    // A background reconnect (resume health check, lost connection): its final failure
+    // stays silent instead of showing the "Couldn't connect" message.
+    private boolean quietConnect = false;
+    // When the last Tunaro screen left the foreground (elapsedRealtime), 0 while visible.
+    private long backgroundSinceMs = 0;
+    // Returning after longer than this away re-reads the current playback over the Web API.
+    private static final long RESUME_PROBE_AFTER_MS = 5000;
 
     // Seeking state
     private long currentPositionMs = 0;
@@ -143,6 +155,16 @@ public class PlaybackManager {
     // Delay before re-reading the player state to confirm a null-track end of a track
     // from a Spotify context.
     private static final long NULL_END_CONFIRM_MS = 1000;
+
+    // Web API reading of the current playback (GET /me/player), taken at launch and on
+    // resume. It only fills the bar until App Remote reports a track: it never touches
+    // Play History, listen tracking or end-of-song handling. Held in memory only.
+    private boolean playbackProbeInFlight = false;
+    // Counts App Remote states that carried a track, so a probe that a fresher App Remote
+    // state overtook is discarded.
+    private int appRemoteTrackStates = 0;
+    // True while the bar shows a Web API reading that App Remote has not yet confirmed.
+    private boolean showingWebSnapshot = false;
 
     //#region Selected-device gating (docs/plans/playback-devices.md §3-4)
     // While a non-selected Spotify Connect device is the active one, the queue is dormant:
@@ -265,6 +287,8 @@ public class PlaybackManager {
 
     public void connectSpotify(Context context, Runnable onSuccess) {
         // Fresh user-initiated connection: reset the retry counter.
+        connectRequested = true;
+        quietConnect = false;
         connectRetryCount = 0;
         attemptConnect(onSuccess);
     }
@@ -310,6 +334,9 @@ public class PlaybackManager {
                 .build();
 
         Log.d(TAG, "Attempting to connect to Spotify remote (attempt " + (connectRetryCount + 1) + "/" + (MAX_CONNECT_RETRIES + 1) + ")");
+        // The remote this attempt connected, if it did: the SDK reports a later loss of
+        // that connection through the same onFailure.
+        final SpotifyAppRemote[] established = {null};
         // Always connect via the application context so a destroyed Activity can't
         // leave the binding in a broken state.
         SpotifyAppRemote.connect(applicationContext, connectionParams, new Connector.ConnectionListener() {
@@ -317,9 +344,11 @@ public class PlaybackManager {
             public void onConnected(SpotifyAppRemote spotifyAppRemote) {
                 cancelConnectTimeout();
                 PlaybackManager.this.spotifyAppRemote = spotifyAppRemote;
+                established[0] = spotifyAppRemote;
                 isConnected = true;
                 isConnecting = false;
                 connectRetryCount = 0;
+                quietConnect = false;
 
                 // Subscribe to player state to monitor playback
                 awaitingFirstTrackState = true;
@@ -338,6 +367,11 @@ public class PlaybackManager {
 
             @Override
             public void onFailure(Throwable throwable) {
+                if (established[0] != null) {
+                    // An established connection dropped (e.g. Spotify was killed).
+                    onConnectionLost(established[0], throwable);
+                    return;
+                }
                 cancelConnectTimeout();
                 isConnected = false;
                 isConnecting = false;
@@ -399,23 +433,74 @@ public class PlaybackManager {
         } else {
             connectRetryCount = 0;
             Log.e(TAG, "Failed to connect to Spotify after " + (MAX_CONNECT_RETRIES + 1) + " attempts");
-            showMessage("Couldn't connect to Spotify. Make sure Spotify is open, then try again.");
+            if (!quietConnect) {
+                showMessage("Couldn't connect to Spotify. Make sure Spotify is open, then try again.");
+            }
+            quietConnect = false;
             notifyConnectionStateChanged();
         }
     }
 
     private void subscribeToPlayerState() {
-        if (spotifyAppRemote != null) {
-            spotifyAppRemote.getPlayerApi()
+        final SpotifyAppRemote remote = spotifyAppRemote;
+        if (remote != null) {
+            remote.getPlayerApi()
                     .subscribeToPlayerState()
-                    .setEventCallback(this::processPlayerState);
+                    .setEventCallback(this::processPlayerState)
+                    // A failed subscription delivers no more states, so isConnected would
+                    // otherwise stay true over a dead link.
+                    .setErrorCallback(e -> mainHandler.post(() -> onConnectionLost(remote, e)));
         }
+    }
+
+    // App Remote connection {@code remote} is gone (lost, or its subscription failed).
+    // Ignored for a remote that has already been replaced. Reconnects quietly while a Tunaro
+    // screen is visible; otherwise the next resume does.
+    private void onConnectionLost(SpotifyAppRemote remote, @Nullable Throwable reason) {
+        if (remote == null || remote != spotifyAppRemote) return;
+        Log.w(TAG, "Spotify remote connection lost" + (reason != null ? ": " + reason.getMessage() : ""));
+        spotifyAppRemote = null;
+        SpotifyAppRemote.disconnect(remote);
+        isConnected = false;
+        // The first state after reconnecting is a baseline, not an end-of-song signal.
+        awaitingFirstTrackState = true;
+        stopPositionTracking();
+        notifyConnectionStateChanged();
+        if (visibleUiCount > 0) reconnectQuietly();
+    }
+
+    private void reconnectQuietly() {
+        if (!connectRequested || isConnecting) return;
+        Log.d(TAG, "Reconnecting to Spotify remote in the background");
+        connectHandler.removeCallbacksAndMessages(null);
+        connectRetryCount = 0;
+        quietConnect = true;
+        attemptConnect(null);
+    }
+
+    // Resume health check: reconnect if the link dropped, and ping a seemingly live one so a
+    // dead link is noticed now rather than on the next command.
+    private void checkConnectionHealth() {
+        if (!connectRequested || isConnecting) return;
+        final SpotifyAppRemote remote = spotifyAppRemote;
+        if (remote == null) {
+            reconnectQuietly();
+            return;
+        }
+        if (!isConnected || !remote.isConnected()) {
+            onConnectionLost(remote, null);
+            return;
+        }
+        remote.getPlayerApi().getPlayerState()
+                .setErrorCallback(e -> mainHandler.post(() -> onConnectionLost(remote, e)));
     }
 
     private void processPlayerState(PlayerState playerState) {
         Track remoteTrack = playerState.track;
 
         if (remoteTrack != null) {
+            appRemoteTrackStates++;
+            showingWebSnapshot = false;
             String[] artistNames = new String[remoteTrack.artists.size()];
             for (int i = 0; i < remoteTrack.artists.size(); i++) {
                 artistNames[i] = remoteTrack.artists.get(i).name;
@@ -887,6 +972,92 @@ public class PlaybackManager {
         }
         // The Spotify queue line only applies while the Tunaro queue is active.
         refreshSpotifyUpcoming(true);
+    }
+
+    //#endregion
+
+    //#region Web API current-playback probe
+
+    /**
+     * Reads the current playback over the Web API (alongside App Remote) and, when a track is
+     * loaded on another device, shows it in the bar straight away. Also refreshes the dormant
+     * flag from the device list read in parallel. A call while one is running is dropped.
+     */
+    public void probeCurrentPlayback() {
+        mainHandler.post(() -> {
+            if (playbackProbeInFlight || applicationContext == null) return;
+            playbackProbeInFlight = true;
+            final int statesAtStart = appRemoteTrackStates;
+            final int playRequestAtStart = playRequestGeneration;
+            lastDeviceCheckMs = SystemClock.elapsedRealtime();
+            CurrentPlaybackProbe.run(applicationContext, outcome -> {
+                playbackProbeInFlight = false;
+                if (outcome == null) return;
+                applyDeviceResult(outcome.devices);
+                // App Remote is authoritative: once it has reported a track since
+                // (re)connecting, or reported one or Tunaro started a play since the probe
+                // began, the Web API reading is stale or redundant.
+                boolean overtaken = !awaitingFirstTrackState
+                        || appRemoteTrackStates != statesAtStart
+                        || playRequestGeneration != playRequestAtStart;
+                switch (outcome.decision) {
+                    case OTHER_DEVICE:
+                        if (overtaken) {
+                            Log.d(TAG, "Web playback reading overtaken by App Remote; ignored");
+                        } else {
+                            applyWebSnapshot(outcome);
+                        }
+                        break;
+                    case IDLE:
+                        Log.d(TAG, "Web API: Spotify is idle");
+                        if (!overtaken && !isConnected && isPlaying) {
+                            isPlaying = false;
+                            clock.sync(clock.positionAt(SystemClock.elapsedRealtime()), durationMs, false,
+                                    SystemClock.elapsedRealtime());
+                            stopPositionTracking();
+                            notifyPlaybackStateChanged();
+                        }
+                        break;
+                    default:
+                        // THIS_PHONE / UNKNOWN: App Remote reports it.
+                        break;
+                }
+            });
+        });
+    }
+
+    // Show a Web API reading in the bar through the normal listener paths. Deliberately
+    // leaves the playback brain alone (no Play History, listen tracking, end-of-song timer
+    // or session), and awaitingFirstTrackState stays set, so App Remote's first state is
+    // still only a baseline.
+    private void applyWebSnapshot(CurrentPlaybackProbe.Outcome outcome) {
+        SongModel song = outcome.song;
+        if (song == null) return;
+        SongModel cached = SongCache.getInstance(applicationContext).peekCachedSong(song.getUri());
+        if (cached != null) song = cached;
+        boolean trackChanged = currentSong == null || !song.getUri().equals(currentSong.getUri());
+        boolean wasPlaying = isPlaying;
+        if (trackChanged) {
+            currentSong = song;
+            final SongModel songToStore = song;
+            final DatabaseHelper db = DatabaseHelper.getInstance(applicationContext);
+            dbExecutor.execute(() -> db.upsertSong(songToStore));
+        }
+        long now = SystemClock.elapsedRealtime();
+        currentPositionMs = outcome.progressMs;
+        durationMs = song.getDuration();
+        isPlaying = outcome.playing;
+        clock.sync(currentPositionMs, durationMs, isPlaying, now);
+        showingWebSnapshot = true;
+        Log.i(TAG, "Bar filled from Web API: '" + song.getName() + "' on " + outcome.deviceName
+                + (isPlaying ? " (playing)" : " (paused)"));
+        if (trackChanged || wasPlaying != isPlaying) notifyPlaybackStateChanged();
+        notifyPlaybackPositionChanged();
+        if (isPlaying) {
+            startPositionTracking();
+        } else {
+            stopPositionTracking();
+        }
     }
 
     //#endregion
@@ -1537,7 +1708,7 @@ public class PlaybackManager {
     }
 
     public void startPositionTracking() {
-        if (!isTrackingPosition && isConnected && isPlaying && visibleUiCount > 0) {
+        if (!isTrackingPosition && (isConnected || showingWebSnapshot) && isPlaying && visibleUiCount > 0) {
             isTrackingPosition = true;
             // Force a fresh sync on the first tick.
             lastSyncRequestMs = 0;
@@ -1555,6 +1726,7 @@ public class PlaybackManager {
     // snippet timers and the end-of-song timer, none of which depend on ticks.
     public void onUiVisible() {
         visibleUiCount++;
+        if (visibleUiCount == 1) onAppForeground();
         if (isPlaying && !isTrackingPosition) {
             startPositionTracking();
         }
@@ -1563,8 +1735,18 @@ public class PlaybackManager {
     public void onUiHidden() {
         visibleUiCount = Math.max(0, visibleUiCount - 1);
         if (visibleUiCount == 0) {
+            backgroundSinceMs = SystemClock.elapsedRealtime();
             stopPositionTracking();
         }
+    }
+
+    // The first Tunaro screen became visible. Not at launch (nothing was in the background):
+    // MainActivity probes once the session is ready.
+    private void onAppForeground() {
+        long away = backgroundSinceMs > 0 ? SystemClock.elapsedRealtime() - backgroundSinceMs : 0;
+        backgroundSinceMs = 0;
+        checkConnectionHealth();
+        if (away > RESUME_PROBE_AFTER_MS) probeCurrentPlayback();
     }
 
     // Periodic drift correction while the UI is visible.
@@ -1821,6 +2003,7 @@ public class PlaybackManager {
         connectHandler.removeCallbacksAndMessages(null);
         isConnecting = false;
         connectRetryCount = 0;
+        connectRequested = false;
         if (spotifyAppRemote != null) {
             SpotifyAppRemote.disconnect(spotifyAppRemote);
             spotifyAppRemote = null;

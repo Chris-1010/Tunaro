@@ -320,8 +320,8 @@ public class SongView extends BaseActivity {
 
         if (playlistName != null && !playlistName.isEmpty()) {
             backButtonText.setText("Back to " + playlistName);
-        } else if ("library".equals(source)) {
-            backButtonText.setText("Back to Library");
+        } else if ("search".equals(source)) {
+            backButtonText.setText("Back to Search");
         } else {
             backButtonText.setText("Back");
         }
