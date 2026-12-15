@@ -1,6 +1,7 @@
 package com.ca.tunaro.activites;
 
 import android.content.Intent;
+import androidx.annotation.NonNull;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -59,6 +60,7 @@ import java.util.concurrent.CompletionException;
 import se.michaelthelin.spotify.SpotifyApi;
 
 public class PlaylistView extends BaseActivity implements Song_RecyclerViewInterface {
+    private static final String STATE_PLAYLIST_ID = "playlist_id";
     private static final String TAG = "PlaylistView";
 
     private PlaylistModel selectedPlaylist;
@@ -105,8 +107,14 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
             return insets;
         });
 
-        // Retrieve the selected playlist
-        selectedPlaylist = SelectedPlaylistHolder.getInstance().getSelectedPlaylist();
+        // Retrieve the selected playlist. When Android recreates this screen after destroying it
+        // in the background, the holder may point at a different playlist by now: use the id
+        // this instance saved.
+        String savedPlaylistId = savedInstanceState != null
+                ? savedInstanceState.getString(STATE_PLAYLIST_ID) : null;
+        selectedPlaylist = savedPlaylistId != null
+                ? SelectedPlaylistHolder.getInstance().getRecentPlaylist(savedPlaylistId)
+                : SelectedPlaylistHolder.getInstance().getSelectedPlaylist();
 
         if (selectedPlaylist == null) {
             // Handle error - playlist not found
@@ -817,10 +825,22 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (selectedPlaylist != null) {
+            outState.putString(STATE_PLAYLIST_ID, selectedPlaylist.getId());
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
-        // Clear the selected playlist when the activity is destroyed
-        SelectedPlaylistHolder.getInstance().clearSelectedPlaylist();
+        // Clear the selection only when the user leaves. Android also destroys this screen in
+        // the background under memory pressure and recreates it on back; it needs the
+        // playlist again then.
+        if (isFinishing()) {
+            SelectedPlaylistHolder.getInstance().clearSelectedPlaylist();
+        }
     }
 
     /**
