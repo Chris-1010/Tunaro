@@ -6,8 +6,8 @@ import android.util.Log;
 import androidx.appcompat.app.AlertDialog;
 
 import com.ca.tunaro.R;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.managers.PlaybackManager;
+import com.ca.tunaro.services.SpotifySession;
 
 import se.michaelthelin.spotify.model_objects.miscellaneous.Device;
 
@@ -19,19 +19,19 @@ import se.michaelthelin.spotify.model_objects.miscellaneous.Device;
 public class DeviceChooser {
     private static final String TAG = "DeviceChooser";
 
-    public static void showDeviceChooser(Activity activity, MainActivity mainActivity) {
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+    public static void showDeviceChooser(Activity activity, SpotifySession session) {
+        if (session.getSpotifyApi() == null) {
             UiFeedback.show(activity, "Not connected to Spotify yet");
             return;
         }
 
         Log.d(TAG, "API: getUsersAvailableDevices");
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getUsersAvailableDevices().build())
-                .thenAccept(devices -> runIfAlive(activity, () -> showDeviceDialog(activity, mainActivity, devices)))
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getUsersAvailableDevices().build())
+                .thenAccept(devices -> runIfAlive(activity, () -> showDeviceDialog(activity, session, devices)))
                 .exceptionally(throwable -> {
                     Log.e(TAG, "Failed to list devices", throwable);
                     runIfAlive(activity, () -> UiFeedback.show(activity, "Couldn't load devices",
-                            R.string.retry, () -> showDeviceChooser(activity, mainActivity)));
+                            R.string.retry, () -> showDeviceChooser(activity, session)));
                     return null;
                 });
     }
@@ -46,7 +46,7 @@ public class DeviceChooser {
         });
     }
 
-    private static void showDeviceDialog(Activity activity, MainActivity mainActivity, Device[] devices) {
+    private static void showDeviceDialog(Activity activity, SpotifySession session, Device[] devices) {
         if (devices == null || devices.length == 0) {
             UiFeedback.show(activity, "No devices found. Open Spotify on a device and try again.");
             return;

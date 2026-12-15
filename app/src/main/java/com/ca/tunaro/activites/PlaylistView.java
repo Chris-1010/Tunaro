@@ -30,6 +30,7 @@ import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongRankInfo;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.models.PlaylistModel;
 import com.ca.tunaro.utils.ColorExtractor;
@@ -144,9 +145,9 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
         // Show loading state while fetching songs
         showShimmerLoading(true);
 
-        // Get SpotifyApi instance from MainActivity
-        MainActivity main = MainActivity.getInstance();
-        SpotifyApi spotifyApi = main != null ? main.getSpotifyApi() : null;
+        // Get the shared SpotifyApi instance
+        SpotifySession session = SpotifySession.get();
+        SpotifyApi spotifyApi = session.getSpotifyApi();
         if (spotifyApi == null) {
             showLoadError();
             return;
@@ -830,7 +831,6 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
         SongModel clickedSong = adapter.getSongs().get(position);
 
         // Set the selected song in the singleton
-        MainActivity mainActivity = MainActivity.getInstance();
         SelectedSongHolder.getInstance().setSelectedSong(clickedSong);
 
         // Start the SongView activity

@@ -19,6 +19,7 @@ import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.R;
 import com.ca.tunaro.adapters.RankingsHistoryAdapter;
 import com.ca.tunaro.adapters.RankingsLeaderboardAdapter;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.StateMessage;
 import com.ca.tunaro.adapters.RankingsSnippetAdapter;
 import com.ca.tunaro.database.DatabaseHelper;
@@ -160,7 +161,7 @@ public class RankingsActivity extends BaseActivity implements RankingsLeaderboar
 
         setContentView(R.layout.activity_rankings);
 
-        if (MainActivity.getInstance() == null) {
+        if (!SpotifySession.get().isActive()) {
             showMessage("Couldn't connect to Spotify");
             finish();
             return;

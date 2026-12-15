@@ -19,10 +19,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import android.content.Context;
 
 import com.ca.tunaro.R;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.PlaylistRemoval;
 import com.ca.tunaro.utils.UiFeedback;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.adapters.ManagablePlaylistAdapter;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
@@ -195,8 +195,8 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
             return;
         }
 
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             Toast.makeText(getContext(), "Not connected to Spotify yet", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -216,7 +216,7 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
 
         for (DatabaseHelper.ManagablePlaylist playlist : additions) {
             chain = chain.thenCompose(ignored ->
-                    addToPlaylist(mainActivity, db, playlist.playlistId)
+                    addToPlaylist(session, db, playlist.playlistId)
                             .handle((ok, err) -> {
                                 if (err == null) added.incrementAndGet(); else failed.incrementAndGet();
                                 return null;
@@ -225,7 +225,7 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
 
         for (DatabaseHelper.ManagablePlaylist playlist : removals) {
             chain = chain.thenCompose(ignored ->
-                    removeFromPlaylist(mainActivity, db, playlist.playlistId)
+                    removeFromPlaylist(session, db, playlist.playlistId)
                             .handle((ok, err) -> {
                                 if (err == null) removed.incrementAndGet(); else failed.incrementAndGet();
                                 return null;
@@ -236,10 +236,10 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
     }
 
     /** Adds the displayed song URI to the playlist on Spotify, then mirrors it locally. */
-    private CompletableFuture<Void> addToPlaylist(MainActivity mainActivity, DatabaseHelper db,
+    private CompletableFuture<Void> addToPlaylist(SpotifySession session, DatabaseHelper db,
                                                   String playlistId) {
-        return mainActivity.executeWithTokenRefresh(
-                () -> mainActivity.getSpotifyApi().addItemsToPlaylist(playlistId, new String[]{songUri}).build())
+        return session.executeWithTokenRefresh(
+                () -> session.getSpotifyApi().addItemsToPlaylist(playlistId, new String[]{songUri}).build())
                 .thenAccept(snapshot -> {
                     db.upsertSongPlaylistLink(songUri, playlistId, utcTimestamp());
                 });
@@ -253,12 +253,12 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
      * removed links in the local DB. The playlist is read live first, because the URI stored in
      * it can differ from every URI Tunaro knows: see {@link PlaylistRemoval}.
      */
-    private CompletableFuture<Void> removeFromPlaylist(MainActivity mainActivity, DatabaseHelper db,
+    private CompletableFuture<Void> removeFromPlaylist(SpotifySession session, DatabaseHelper db,
                                                        String playlistId) {
         final List<String> versions = new ArrayList<>(variantUris);
         if (!versions.contains(songUri)) versions.add(songUri);
 
-        return fetchPlaylistItems(mainActivity, playlistId, 0, new ArrayList<>())
+        return fetchPlaylistItems(session, playlistId, 0, new ArrayList<>())
                 .thenCompose(items -> {
                     PlaylistRemoval.Plan plan = PlaylistRemoval.plan(items, versions);
                     // Not in the playlist on Spotify: only the local links are stale.
@@ -274,8 +274,8 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
                         obj.addProperty("uri", uri);
                         tracks.add(obj);
                     }
-                    return mainActivity.executeWithTokenRefresh(
-                            () -> mainActivity.getSpotifyApi().removeItemsFromPlaylist(playlistId, tracks).build())
+                    return session.executeWithTokenRefresh(
+                            () -> session.getSpotifyApi().removeItemsFromPlaylist(playlistId, tracks).build())
                             .thenAccept(snapshot -> {
                                 for (String uri : plan.localUris) db.markSongRemovedFromPlaylist(uri, playlistId);
                                 for (String uri : versions) db.markSongRemovedFromPlaylist(uri, playlistId);
@@ -285,9 +285,9 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
 
     /** Reads every track item of the playlist, page by page, with relinking info. */
     private static CompletableFuture<List<PlaylistRemoval.Item>> fetchPlaylistItems(
-            MainActivity mainActivity, String playlistId, int offset, List<PlaylistRemoval.Item> acc) {
-        return mainActivity.executeWithTokenRefresh(
-                () -> mainActivity.getSpotifyApi().getPlaylistsItems(playlistId)
+            SpotifySession session, String playlistId, int offset, List<PlaylistRemoval.Item> acc) {
+        return session.executeWithTokenRefresh(
+                () -> session.getSpotifyApi().getPlaylistsItems(playlistId)
                         .setQueryParameter("market", "from_token")
                         .fields("items(track(type,uri,linked_from(uri))),total")
                         .offset(offset)
@@ -307,7 +307,7 @@ public class ManagePlaylistsSheet extends BottomSheetDialogFragment {
                     Integer total = page.getTotal();
                     boolean more = pageItems != null && pageItems.length > 0 && total != null && next < total;
                     return more
-                            ? fetchPlaylistItems(mainActivity, playlistId, next, acc)
+                            ? fetchPlaylistItems(session, playlistId, next, acc)
                             : CompletableFuture.completedFuture(acc);
                 });
     }

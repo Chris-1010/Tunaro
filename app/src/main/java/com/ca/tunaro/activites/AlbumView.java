@@ -34,6 +34,7 @@ import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.models.AlbumModel;
 import com.ca.tunaro.models.Artist;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AlbumFormat;
 import com.ca.tunaro.utils.StateMessage;
 import com.ca.tunaro.utils.UiFeedback;
@@ -455,13 +456,13 @@ public class AlbumView extends BaseActivity implements Song_RecyclerViewInterfac
     private void fetchAlbum() {
         final int generation = ++loadGeneration;
         fetchPending = true;
-        MainActivity main = MainActivity.getInstance();
-        if (main == null || main.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             onFetchFailed(generation, null);
             return;
         }
         final String id = albumId;
-        main.executeWithTokenRefresh(() -> main.getSpotifyApi().getAlbum(id).build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getAlbum(id).build())
                 .thenCompose(album -> {
                     if (album == null) throw new IllegalStateException("Empty album response");
                     Paging<TrackSimplified> first = album.getTracks();
@@ -471,7 +472,7 @@ public class AlbumView extends BaseActivity implements Song_RecyclerViewInterfac
                         if (first.getItems() != null) Collections.addAll(items, first.getItems());
                         total = first.getTotal() != null ? first.getTotal() : items.size();
                     }
-                    return fetchRemainingTracks(main, id, items, Math.min(total, MAX_TRACKS))
+                    return fetchRemainingTracks(session, id, items, Math.min(total, MAX_TRACKS))
                             .thenApply(all -> new RemoteAlbum(album, all));
                 })
                 .thenAccept(remote -> {
@@ -491,16 +492,16 @@ public class AlbumView extends BaseActivity implements Song_RecyclerViewInterfac
 
     // Albums over one page (50 tracks) need follow-up track requests.
     private CompletableFuture<List<TrackSimplified>> fetchRemainingTracks(
-            MainActivity main, String id, List<TrackSimplified> acc, int total) {
+            SpotifySession session, String id, List<TrackSimplified> acc, int total) {
         if (acc.size() >= total) return CompletableFuture.completedFuture(acc);
         final int offset = acc.size();
-        return main.executeWithTokenRefresh(() -> main.getSpotifyApi()
+        return session.executeWithTokenRefresh(() -> session.getSpotifyApi()
                         .getAlbumsTracks(id).offset(offset).limit(TRACK_PAGE_LIMIT).build())
                 .thenCompose(page -> {
                     TrackSimplified[] items = page != null ? page.getItems() : null;
                     if (items == null || items.length == 0) return CompletableFuture.completedFuture(acc);
                     Collections.addAll(acc, items);
-                    return fetchRemainingTracks(main, id, acc, total);
+                    return fetchRemainingTracks(session, id, acc, total);
                 });
     }
 

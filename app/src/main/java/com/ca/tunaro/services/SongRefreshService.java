@@ -3,7 +3,6 @@ package com.ca.tunaro.services;
 import android.content.Context;
 import android.util.Log;
 
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.utils.PlaylistSetup;
@@ -127,12 +126,12 @@ public class SongRefreshService {
     }
 
     // Proactively refresh the access token if it's near expiry, then apply the valid token to
-    // this service's SpotifyApi instance (which may be a separate one from MainActivity's).
+    // this service's SpotifyApi instance (which may be a separate one from SpotifySession's).
     private void ensureFreshToken() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null) return;
+        SpotifySession session = SpotifySession.get();
+        if (!session.isActive()) return;
         try {
-            String token = mainActivity.getValidAccessToken().get();
+            String token = session.getValidAccessToken().get();
             if (token != null) spotifyApi.setAccessToken(token);
         } catch (Exception e) {
             Log.w(TAG, "Could not ensure fresh token before refresh, proceeding with existing", e);

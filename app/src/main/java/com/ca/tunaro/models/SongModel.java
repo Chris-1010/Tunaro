@@ -2,12 +2,12 @@ package com.ca.tunaro.models;
 
 import android.util.Log;
 
-import com.ca.tunaro.activites.MainActivity;
 
 import java.io.Serializable;
 import java.util.Date;
 
 import se.michaelthelin.spotify.model_objects.specification.ArtistSimplified;
+import com.ca.tunaro.services.SpotifySession;
 
 public class SongModel implements Serializable, Playable {
 
@@ -204,8 +204,8 @@ public class SongModel implements Serializable, Playable {
             return;
         }
 
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             if (callback != null) callback.onError("Spotify API not available");
             return;
         }
@@ -218,7 +218,7 @@ public class SongModel implements Serializable, Playable {
 
         Log.d("SongModel", "API: getTrack trackId=" + parts[2] + " song=" + name);
         final String trackId = parts[2];
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getTrack(trackId).build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getTrack(trackId).build())
                 .thenAccept(track -> {
                     this.popularity = track.getPopularity();
                     if (callback != null) callback.onPopularityFetched(this.popularity);

@@ -16,8 +16,8 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
 import com.ca.tunaro.R;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.managers.PlaybackManager;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.DeviceSelection;
 import com.ca.tunaro.utils.DeviceSelection.DeviceRef;
 import com.ca.tunaro.utils.DeviceSelection.ThisPhone;
@@ -96,13 +96,13 @@ public class DeviceSelectSheet extends BottomSheetDialogFragment {
     }
 
     private void loadDevices() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             showRows(new ArrayList<>(), "Not connected to Spotify: showing saved devices only.");
             return;
         }
         Log.d(TAG, "API: getUsersAvailableDevices");
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getUsersAvailableDevices().build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getUsersAvailableDevices().build())
                 .thenAccept(devices -> runIfAlive(() -> onDevicesLoaded(PlaybackDevices.toRefs(devices))))
                 .exceptionally(throwable -> {
                     Log.e(TAG, "Failed to list devices", throwable);

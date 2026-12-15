@@ -8,9 +8,9 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.search.SpotifyTracks;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.CurrentPlaybackDecision.Decision;
 import com.ca.tunaro.utils.DeviceSelection.DeviceRef;
 import com.ca.tunaro.utils.DeviceSelection.ThisPhone;
@@ -61,14 +61,14 @@ public final class CurrentPlaybackProbe {
      */
     public static void run(@NonNull Context context, @NonNull Consumer<Outcome> onDone) {
         Context appContext = context.getApplicationContext();
-        MainActivity main = MainActivity.getInstance();
-        if (main == null || main.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             MAIN.post(() -> onDone.accept(null));
             return;
         }
         Log.d(TAG, "API: getInformationAboutUsersCurrentPlayback");
-        CompletableFuture<CurrentlyPlayingContext[]> playback = main.executeWithTokenRefresh(
-                        () -> main.getSpotifyApi().getInformationAboutUsersCurrentPlayback().build())
+        CompletableFuture<CurrentlyPlayingContext[]> playback = session.executeWithTokenRefresh(
+                        () -> session.getSpotifyApi().getInformationAboutUsersCurrentPlayback().build())
                 // Wrapped so a 204 (null) is told apart from a failure (null array).
                 .handle((p, e) -> {
                     if (e != null) {

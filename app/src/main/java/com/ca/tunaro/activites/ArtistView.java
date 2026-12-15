@@ -26,6 +26,7 @@ import com.ca.tunaro.adapters.ArtistTabAdapter;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.fragments.ArtistSongsFragment;
 import com.ca.tunaro.models.AlbumModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.GradientBackground;
 import com.ca.tunaro.utils.SnippetTheme;
@@ -163,15 +164,15 @@ public class ArtistView extends BaseActivity {
     }
 
     private void fetchArtistFromApi(boolean firstEverVisit) {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             if (firstEverVisit) runOnUiThread(() -> showHeaderShimmer(false));
             return;
         }
 
         String id = bareId(artistId);
         Log.d(TAG, "API: getArtist id=" + id);
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getArtist(id).build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getArtist(id).build())
                 .thenAccept(artist -> {
                     if (artist == null) {
                         if (firstEverVisit) runOnUiThread(() -> showHeaderShimmer(false));
@@ -463,13 +464,13 @@ public class ArtistView extends BaseActivity {
         if (discographyLoaded || discographyLoading) return;
         discographyLoading = true;
 
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             discographyFailed = true;
             publishDiscography(new ArrayList<>());
             return;
         }
-        fetchAlbumPage(mainActivity, 0, new java.util.LinkedHashMap<>());
+        fetchAlbumPage(session, 0, new java.util.LinkedHashMap<>());
     }
 
     public boolean isDiscographyFailed() { return discographyFailed; }
@@ -483,11 +484,11 @@ public class ArtistView extends BaseActivity {
     }
 
     // Pages getArtistsAlbums (album,single), dedup'd by normalized name keeping the earliest release.
-    private void fetchAlbumPage(MainActivity mainActivity, int offset,
+    private void fetchAlbumPage(SpotifySession session, int offset,
                                 java.util.Map<String, AlbumModel> byName) {
         String id = bareId(artistId);
         Log.d(TAG, "API: getArtistsAlbums id=" + id + " offset=" + offset);
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi()
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi()
                         .getArtistsAlbums(id)
                         .album_type("album,single")
                         .limit(DISCOGRAPHY_PAGE_LIMIT)
@@ -509,21 +510,21 @@ public class ArtistView extends BaseActivity {
                     boolean morePages = items != null && items.length == DISCOGRAPHY_PAGE_LIMIT
                             && paging.getNext() != null;
                     if (morePages) {
-                        fetchAlbumPage(mainActivity, offset + DISCOGRAPHY_PAGE_LIMIT, byName);
+                        fetchAlbumPage(session, offset + DISCOGRAPHY_PAGE_LIMIT, byName);
                     } else {
-                        enrichAlbums(mainActivity, new ArrayList<>(byName.values()), 0);
+                        enrichAlbums(session, new ArrayList<>(byName.values()), 0);
                     }
                 })
                 .exceptionally(throwable -> {
                     Log.e(TAG, "Failed to fetch artist albums", throwable);
                     if (offset == 0 && byName.isEmpty()) discographyFailed = true;
-                    enrichAlbums(mainActivity, new ArrayList<>(byName.values()), 0);
+                    enrichAlbums(session, new ArrayList<>(byName.values()), 0);
                     return null;
                 });
     }
 
     // Enriches in batches of 20 via getSeveralAlbums for track count + popularity.
-    private void enrichAlbums(MainActivity mainActivity, List<AlbumModel> collected, int start) {
+    private void enrichAlbums(SpotifySession session, List<AlbumModel> collected, int start) {
         if (collected.isEmpty() || start >= collected.size()) {
             publishDiscography(collected);
             return;
@@ -538,12 +539,12 @@ public class ArtistView extends BaseActivity {
             }
         }
         if (ids.isEmpty()) {
-            enrichAlbums(mainActivity, collected, end);
+            enrichAlbums(session, collected, end);
             return;
         }
         String[] idArray = ids.toArray(new String[0]);
         Log.d(TAG, "API: getSeveralAlbums count=" + idArray.length);
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getSeveralAlbums(idArray).build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getSeveralAlbums(idArray).build())
                 .thenAccept(full -> {
                     if (full != null) {
                         for (se.michaelthelin.spotify.model_objects.specification.Album album : full) {
@@ -558,11 +559,11 @@ public class ArtistView extends BaseActivity {
                     }
                     // Re-publish so the freshly enriched track counts / popularity show up.
                     publishProgress(collected);
-                    enrichAlbums(mainActivity, collected, end);
+                    enrichAlbums(session, collected, end);
                 })
                 .exceptionally(throwable -> {
                     Log.e(TAG, "Failed to enrich album batch", throwable);
-                    enrichAlbums(mainActivity, collected, end);
+                    enrichAlbums(session, collected, end);
                     return null;
                 });
     }

@@ -26,8 +26,8 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import com.ca.tunaro.R;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.UiFeedback;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.utils.DeveloperHistory;
 import com.ca.tunaro.utils.SecurePrefs;
 import com.ca.tunaro.utils.DarkListDialog;
@@ -397,9 +397,9 @@ public class ApiRequestFragment extends Fragment {
     }
 
     private String getAccessToken() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity != null && mainActivity.getSpotifyApi() != null) {
-            String token = mainActivity.getSpotifyApi().getAccessToken();
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() != null) {
+            String token = session.getSpotifyApi().getAccessToken();
             if (token != null) return token;
         }
         SharedPreferences prefs = SecurePrefs.get(requireContext(), "SpotifyPrefs");

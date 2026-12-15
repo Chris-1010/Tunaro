@@ -16,40 +16,25 @@ import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.services.AutomaticFetcher;
 import com.ca.tunaro.services.SongRefreshService;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.SecurePrefs;
 import com.ca.tunaro.utils.UiFeedback;
 import com.ca.tunaro.utils.LaunchRouting;
 import com.ca.tunaro.utils.PlaylistSetup;
-import com.ca.tunaro.utils.PoolingSpotifyHttpManager;
 import com.ca.tunaro.R;
-import com.spotify.android.appremote.api.SpotifyAppRemote;
 import com.spotify.sdk.android.auth.AuthorizationClient;
 import com.spotify.sdk.android.auth.AuthorizationRequest;
 import com.spotify.sdk.android.auth.AuthorizationResponse;
 
-import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Supplier;
 
 import se.michaelthelin.spotify.SpotifyApi;
-import se.michaelthelin.spotify.SpotifyHttpManager;
-import se.michaelthelin.spotify.exceptions.detailed.UnauthorizedException;
-import se.michaelthelin.spotify.requests.AbstractRequest;
 import se.michaelthelin.spotify.requests.data.users_profile.GetCurrentUsersProfileRequest;
 
 public class MainActivity extends AppCompatActivity {
@@ -65,26 +50,14 @@ public class MainActivity extends AppCompatActivity {
     private static final long HEAVY_LAUNCH_JOB_INTERVAL_MS = 6L * 60L * 60L * 1000L;
     private static final String PREF_LAST_SONG_REFRESH = "last_launch_song_refresh_ms";
 
-    // Singleton instance
-    private static MainActivity instance;
 
-    private String CLIENT_ID;
-    private String CLIENT_SECRET;
-    private URI REDIRECT_URI;
     final int REQUEST_CODE = 1337;
 
-    private SpotifyApi spotifyApi;
-    private SpotifyAppRemote mSpotifyAppRemote;
-    private String userID;
-    private String userDisplayName;
+    private final SpotifySession session = SpotifySession.get();
 
     ExecutorService executor = Executors.newSingleThreadExecutor();
     private CompletableFuture<Void> authenticationFuture;
     private ProgressDialog loadingDialog;
-
-    public static MainActivity getInstance() {
-        return instance;
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -107,14 +80,7 @@ public class MainActivity extends AppCompatActivity {
 
         requestNotificationPermissionIfNeeded();
 
-        // Set the singleton instance
-        instance = this;
-        Log.d(TAG, "onCreate: MainActivity instance is now " + instance);
-
-        // Initialize these here
-        CLIENT_ID = getString(R.string.spotify_client_id);
-        CLIENT_SECRET = getString(R.string.spotify_client_secret);
-        REDIRECT_URI = SpotifyHttpManager.makeUri(getString(R.string.redirect_uri));
+        session.init(this);
 
 
         // Initialize the PlaylistSetup Class
@@ -122,8 +88,8 @@ public class MainActivity extends AppCompatActivity {
 
         PlaybackManager.getInstance().initialize(
                 getApplicationContext(),
-                CLIENT_ID,
-                REDIRECT_URI.toString()
+                session.getClientId(),
+                session.getRedirectUri().toString()
         );
 
         // When re-auth is forced (App-Remote grant lapsed), skip silent restore and
@@ -132,12 +98,12 @@ public class MainActivity extends AppCompatActivity {
                 && getIntent().getBooleanExtra(EXTRA_FORCE_REAUTH, false);
 
         // Restore session from saved tokens (silent recovery)
-        if (!forceReauth && tryRestoreSession()) {
+        if (!forceReauth && session.restoreFromSavedTokens()) {
             Log.d(TAG, "Session restored from saved tokens");
             connectSpotifyAppRemote();
 
             // Proactively refresh the access token since the saved one may have expired
-            refreshAccessToken()
+            session.refreshAccessToken()
                     .whenComplete((token, e) -> {
                         if (e != null) {
                             // Still run the launch jobs with the existing token.
@@ -195,11 +161,8 @@ public class MainActivity extends AppCompatActivity {
                 && intent.hasCategory(Intent.CATEGORY_LAUNCHER);
         boolean fromNotification = intent.getBooleanExtra(LaunchRouting.EXTRA_FROM_NOTIFICATION, false);
         boolean forceReauth = intent.getBooleanExtra(EXTRA_FORCE_REAUTH, false);
-        MainActivity live = instance;
-        boolean liveSession = live != null && live != this && !live.isFinishing()
-                && live.getSpotifyApi() != null && live.getUserID() != null;
         return LaunchRouting.shouldResumeInPlace(
-                isTaskRoot(), isLauncherIntent, fromNotification, forceReauth, liveSession);
+                isTaskRoot(), isLauncherIntent, fromNotification, forceReauth, session.isActive());
     }
 
     // Curated cool-toned gradient pairs (bottom-left -> top-right) that stay
@@ -245,19 +208,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        // Clear singleton reference first
+        // The Spotify session is process-wide (SpotifySession) and deliberately survives
+        // this Activity: Android may destroy it in the background while the app is in use.
         Log.d(TAG, "MainActivity onDestroy");
-        // Only the live router owns the singleton; a resume-in-place instance or a
-        // replaced one must not clear the session held by its successor.
-        if (instance == this) {
-            instance = null;
-        }
-
-        // Disconnect Spotify
-        if (mSpotifyAppRemote != null) {
-            SpotifyAppRemote.disconnect(mSpotifyAppRemote);
-            mSpotifyAppRemote = null;
-        }
 
         // Shutdown executor
         if (executor != null && !executor.isShutdown()) {
@@ -270,7 +223,7 @@ public class MainActivity extends AppCompatActivity {
     private CompletableFuture<Void> authenticateSpotify() {
         // Start the authentication process using Authorization Code Flow
         AuthorizationRequest.Builder builder =
-                new AuthorizationRequest.Builder(CLIENT_ID, AuthorizationResponse.Type.CODE, REDIRECT_URI.toString());
+                new AuthorizationRequest.Builder(session.getClientId(), AuthorizationResponse.Type.CODE, session.getRedirectUri().toString());
         // Set permissions and scope
         builder.setScopes(new String[]{"app-remote-control", "streaming", "playlist-read-private", "playlist-modify-private", "playlist-modify-public", "user-read-playback-state", "user-read-recently-played", "user-read-private"});
         AuthorizationRequest request = builder.build();
@@ -314,49 +267,19 @@ public class MainActivity extends AppCompatActivity {
         }, HEAVY_LAUNCH_JOB_DELAY_MS);
     }
 
-    private boolean tryRestoreSession() {
-        SharedPreferences spotifyPrefs = SecurePrefs.get(getApplicationContext(), "SpotifyPrefs");
-        String accessToken = spotifyPrefs.getString("spotify_access_token", null);
-        String refreshToken = spotifyPrefs.getString("spotify_refresh_token", null);
-
-        SharedPreferences tunaroPrefs = getSharedPreferences("TunaroPrefs", MODE_PRIVATE);
-        String savedUserId = tunaroPrefs.getString("spotify_user_id", null);
-        String savedDisplayName = spotifyPrefs.getString("spotify_display_name", null);
-
-        if (accessToken == null || refreshToken == null || savedUserId == null) {
-            return false;
-        }
-
-        // Restore session state. The pooling HTTP manager allows concurrent requests on this
-        // shared instance; the default BasicHttpClientConnectionManager permits only one
-        // connection at a time and throws "connection is still allocated" under parallel calls.
-        spotifyApi = new SpotifyApi.Builder()
-                .setClientId(CLIENT_ID)
-                .setClientSecret(CLIENT_SECRET)
-                .setRedirectUri(REDIRECT_URI)
-                .setAccessToken(accessToken)
-                .setRefreshToken(refreshToken)
-                .setHttpManager(new PoolingSpotifyHttpManager())
-                .build();
-        userID = savedUserId;
-        userDisplayName = savedDisplayName;
-
-        Log.d(TAG, "Restored session for user: " + userDisplayName);
-        return true;
-    }
-
     public void connectSpotifyAppRemote() {
         PlaybackManager.getInstance().connectSpotify(this, null);
     }
 
     private CompletableFuture<Void> getCurrentUsersProfile_Async() {
-        final GetCurrentUsersProfileRequest getCurrentUsersProfileRequest = spotifyApi.getCurrentUsersProfile()
+        final GetCurrentUsersProfileRequest getCurrentUsersProfileRequest = session.getSpotifyApi().getCurrentUsersProfile()
                 .build();
         Log.d(TAG, "API: getCurrentUsersProfile");
         return getCurrentUsersProfileRequest.executeAsync()
                 .thenAccept(user -> {
-                    userID = user.getId();
-                    userDisplayName = user.getDisplayName();
+                    String userID = user.getId();
+                    String userDisplayName = user.getDisplayName();
+                    session.setUser(userID, userDisplayName);
 
                     // Save profile info to SharedPreferences for use by other activities
                     String imageUrl = user.getImages().length > 0 ? user.getImages()[0].getUrl() : null;
@@ -428,7 +351,15 @@ public class MainActivity extends AppCompatActivity {
                     loadingDialog.show();
 
                     // Exchange authorization code for tokens
-                    exchangeCodeForTokens(authCode);
+                    session.exchangeCodeForTokens(authCode).whenComplete((ignored, error) ->
+                            runOnUiThread(() -> {
+                                if (authenticationFuture == null) return;
+                                if (error != null) {
+                                    authenticationFuture.completeExceptionally(error);
+                                } else {
+                                    authenticationFuture.complete(null);
+                                }
+                            }));
                     break;
                 case ERROR:
                     // Authentication failed
@@ -447,101 +378,6 @@ public class MainActivity extends AppCompatActivity {
                     break;
             }
         }
-    }
-
-    private void exchangeCodeForTokens(String authCode) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                // Prepare POST request to Spotify's token endpoint
-                URL url = new URL("https://accounts.spotify.com/api/token");
-                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-
-                connection.setRequestMethod("POST");
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-
-                // Basic authentication: Base64(client_id:client_secret)
-                String credentials = CLIENT_ID + ":" + CLIENT_SECRET;
-                String encodedCredentials = android.util.Base64.encodeToString(
-                    credentials.getBytes(StandardCharsets.UTF_8),
-                    android.util.Base64.NO_WRAP
-                );
-                connection.setRequestProperty("Authorization", "Basic " + encodedCredentials);
-
-                // Build POST body
-                String postData = "grant_type=authorization_code" +
-                    "&code=" + URLEncoder.encode(authCode, "UTF-8") +
-                    "&redirect_uri=" + URLEncoder.encode(REDIRECT_URI.toString(), "UTF-8");
-
-                // Send request
-                try (OutputStream os = connection.getOutputStream()) {
-                    byte[] input = postData.getBytes(StandardCharsets.UTF_8);
-                    os.write(input, 0, input.length);
-                }
-
-                // Read response
-                int responseCode = connection.getResponseCode();
-                if (responseCode == 200) {
-                    try (BufferedReader br = new BufferedReader(
-                            new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
-                        StringBuilder response = new StringBuilder();
-                        String responseLine;
-                        while ((responseLine = br.readLine()) != null) {
-                            response.append(responseLine.trim());
-                        }
-
-                        // Parse JSON response
-                        JSONObject jsonResponse = new JSONObject(response.toString());
-                        String accessToken = jsonResponse.getString("access_token");
-                        String refreshToken = jsonResponse.getString("refresh_token");
-                        int expiresIn = jsonResponse.optInt("expires_in", 3600); // Default to 1 hour
-
-                        // Save both tokens and expiry
-                        saveTokens(accessToken, refreshToken, expiresIn);
-
-                        // Initialize SpotifyApi with access token. Pooling HTTP manager so
-                        // concurrent requests on this shared instance don't collide on a single
-                        // BasicHttpClientConnectionManager connection.
-                        runOnUiThread(() -> {
-                            spotifyApi = new SpotifyApi.Builder()
-                                    .setClientId(CLIENT_ID)
-                                    .setClientSecret(CLIENT_SECRET)
-                                    .setRedirectUri(REDIRECT_URI)
-                                    .setAccessToken(accessToken)
-                                    .setRefreshToken(refreshToken)
-                                    .setHttpManager(new PoolingSpotifyHttpManager())
-                                    .build();
-
-                            // Complete the authentication future
-                            if (authenticationFuture != null) {
-                                authenticationFuture.complete(null);
-                            }
-                        });
-                    }
-                } else {
-                    // Error response
-                    try (BufferedReader br = new BufferedReader(
-                            new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8))) {
-                        StringBuilder errorResponse = new StringBuilder();
-                        String responseLine;
-                        while ((responseLine = br.readLine()) != null) {
-                            errorResponse.append(responseLine.trim());
-                        }
-                        throw new Exception("Token exchange failed: " + errorResponse.toString());
-                    }
-                }
-
-                connection.disconnect();
-
-            } catch (Exception e) {
-                Log.e(TAG, "Error exchanging code for tokens", e);
-                runOnUiThread(() -> {
-                    if (authenticationFuture != null) {
-                        authenticationFuture.completeExceptionally(e);
-                    }
-                });
-            }
-        }, executor);
     }
 
     // Seeds the queue's dormant flag (is a non-selected device playing?) at launch and,
@@ -569,9 +405,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void performPlaylistSongScan() {
-        if (spotifyApi == null) return;
+        if (!session.isActive()) return;
         Context appContext = getApplicationContext();
-        PlaylistSetup.scanAllPlaylistSongs(buildFreshSpotifyApi())
+        PlaylistSetup.scanAllPlaylistSongs(session.buildFreshSpotifyApi())
                 .thenRun(() -> AppExecutors.markJobRun(appContext, PlaylistSetup.PREF_LAST_PLAYLIST_SCAN))
                 .exceptionally(e -> {
                     Log.e(TAG, "Playlist song scan failed", e);
@@ -580,8 +416,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void performOrphanedListenFetch() {
-        if (spotifyApi == null) return;
-        SpotifyApi api = buildFreshSpotifyApi();
+        if (!session.isActive()) return;
+        SpotifyApi api = session.buildFreshSpotifyApi();
         CompletableFuture.runAsync(() -> {
             try {
                 DatabaseHelper db = DatabaseHelper.getInstance(getApplicationContext());
@@ -654,231 +490,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void performBackgroundRefresh() {
-        if (spotifyApi == null) return;
+        if (!session.isActive()) return;
         Context appContext = getApplicationContext();
-        new SongRefreshService(this, buildFreshSpotifyApi()).refreshStaleSongs()
+        new SongRefreshService(this, session.buildFreshSpotifyApi()).refreshStaleSongs()
                 .thenRun(() -> AppExecutors.markJobRun(appContext, PREF_LAST_SONG_REFRESH))
                 .exceptionally(e -> {
                     Log.e(TAG, "Background song refresh failed", e);
                     return null;
                 });
-    }
-
-    public CompletableFuture<String> refreshAccessToken() {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                SharedPreferences prefs = SecurePrefs.get(getApplicationContext(), "SpotifyPrefs");
-                String refreshToken = prefs.getString("spotify_refresh_token", null);
-
-                if (refreshToken == null) {
-                    throw new Exception("No refresh token available");
-                }
-
-                // Prepare POST request to Spotify's token endpoint
-                URL url = new URL("https://accounts.spotify.com/api/token");
-                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-
-                connection.setRequestMethod("POST");
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-
-                // Basic authentication: Base64(client_id:client_secret)
-                String credentials = CLIENT_ID + ":" + CLIENT_SECRET;
-                String encodedCredentials = android.util.Base64.encodeToString(
-                    credentials.getBytes(StandardCharsets.UTF_8),
-                    android.util.Base64.NO_WRAP
-                );
-                connection.setRequestProperty("Authorization", "Basic " + encodedCredentials);
-
-                // Build POST body for refresh
-                String postData = "grant_type=refresh_token" +
-                    "&refresh_token=" + URLEncoder.encode(refreshToken, "UTF-8");
-
-                // Send request
-                try (OutputStream os = connection.getOutputStream()) {
-                    byte[] input = postData.getBytes(StandardCharsets.UTF_8);
-                    os.write(input, 0, input.length);
-                }
-
-                // Read response
-                int responseCode = connection.getResponseCode();
-                if (responseCode == 200) {
-                    try (BufferedReader br = new BufferedReader(
-                            new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
-                        StringBuilder response = new StringBuilder();
-                        String responseLine;
-                        while ((responseLine = br.readLine()) != null) {
-                            response.append(responseLine.trim());
-                        }
-
-                        // Parse JSON response
-                        JSONObject jsonResponse = new JSONObject(response.toString());
-                        String newAccessToken = jsonResponse.getString("access_token");
-                        int expiresIn = jsonResponse.optInt("expires_in", 3600); // Default to 1 hour
-
-                        // Note: Refresh token response may include a new refresh token
-                        if (jsonResponse.has("refresh_token")) {
-                            String newRefreshToken = jsonResponse.getString("refresh_token");
-                            saveTokens(newAccessToken, newRefreshToken, expiresIn);
-                        } else {
-                            // Only update access token, keep existing refresh token
-                            prefs.edit()
-                                .putString("spotify_access_token", newAccessToken)
-                                .putInt("spotify_expires_in", expiresIn)
-                                .putLong("spotify_expires_at", expiryTimestamp(expiresIn))
-                                .apply();
-                        }
-
-                        // Update SpotifyApi with new access token
-                        if (spotifyApi != null) {
-                            spotifyApi.setAccessToken(newAccessToken);
-                        }
-
-                        Log.d(TAG, "Successfully refreshed access token");
-                        return newAccessToken;
-                    }
-                } else {
-                    // Error response
-                    try (BufferedReader br = new BufferedReader(
-                            new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8))) {
-                        StringBuilder errorResponse = new StringBuilder();
-                        String responseLine;
-                        while ((responseLine = br.readLine()) != null) {
-                            errorResponse.append(responseLine.trim());
-                        }
-                        throw new Exception("Token refresh failed: " + errorResponse.toString());
-                    }
-                }
-
-            } catch (Exception e) {
-                Log.e(TAG, "Error refreshing access token", e);
-                throw new RuntimeException(e);
-            }
-        }, executor);
-    }
-
-    /**
-     * A token that is valid now. Never blocks: a still-valid token completes immediately, and an
-     * expired one is handed straight to {@link #refreshAccessToken()}. Waiting on the refresh
-     * from inside a task on {@link #executor} would deadlock, because the refresh is queued on
-     * that same single thread behind the waiting task.
-     */
-    public CompletableFuture<String> getValidAccessToken() {
-        String currentToken = spotifyApi != null ? spotifyApi.getAccessToken() : null;
-        // Refresh if there's no token, or if the stored deadline has (nearly) passed.
-        if (currentToken == null || isAccessTokenExpired()) {
-            return refreshAccessToken();
-        }
-        return CompletableFuture.completedFuture(currentToken);
-    }
-
-    /**
-     * Executes a Spotify Web API request, transparently refreshing the access token when needed.
-     *
-     * <p>Proactive: if the stored expiry deadline has (nearly) passed, the token is refreshed
-     * before the request is built. Reactive: if the request still fails with an expired-token
-     * error (e.g. the token was revoked early), it refreshes and retries once.
-     *
-     * <p>The request is supplied as a factory rather than a pre-built request because the
-     * {@code Authorization: Bearer <token>} header is baked in at build time. After a refresh we
-     * must rebuild the request so it picks up the new token from {@link #spotifyApi}.
-     *
-     * @param requestFactory builds a fresh request using the current access token (e.g.
-     *                       {@code () -> getSpotifyApi().getTrack(id).build()})
-     */
-    public <T> CompletableFuture<T> executeWithTokenRefresh(Supplier<? extends AbstractRequest<T>> requestFactory) {
-        CompletableFuture<Void> ready = isAccessTokenExpired()
-                ? refreshAccessToken().thenApply(token -> null)
-                : CompletableFuture.completedFuture(null);
-
-        return ready
-                .thenCompose(ignored -> requestFactory.get().executeAsync())
-                .handle((result, throwable) -> {
-                    if (throwable == null) {
-                        return CompletableFuture.completedFuture(result);
-                    }
-                    if (!isTokenExpired(throwable)) {
-                        return MainActivity.<T>failedFuture(throwable);
-                    }
-                    Log.d(TAG, "Access token expired during API call — refreshing and retrying once");
-                    // Refresh, then rebuild the request (new token) and try again.
-                    return refreshAccessToken().thenCompose(token -> requestFactory.get().executeAsync());
-                })
-                .thenCompose(future -> future);
-    }
-
-    private static boolean isTokenExpired(Throwable throwable) {
-        Throwable cause = (throwable instanceof CompletionException && throwable.getCause() != null)
-                ? throwable.getCause() : throwable;
-        return cause instanceof UnauthorizedException;
-    }
-
-    private static <T> CompletableFuture<T> failedFuture(Throwable throwable) {
-        CompletableFuture<T> future = new CompletableFuture<>();
-        future.completeExceptionally(throwable);
-        return future;
-    }
-
-    private void saveTokens(String accessToken, String refreshToken, int expiresIn) {
-        SharedPreferences prefs = SecurePrefs.get(getApplicationContext(), "SpotifyPrefs");
-        prefs.edit()
-            .putString("spotify_access_token", accessToken)
-            .putString("spotify_refresh_token", refreshToken)
-            .putInt("spotify_expires_in", expiresIn)
-            .putLong("spotify_expires_at", expiryTimestamp(expiresIn))
-            .apply();
-
-        Log.d(TAG, "Saved access token and refresh token to SharedPreferences (expires in " + expiresIn + " seconds)");
-    }
-
-    // Spotify returns expires_in (a duration in seconds); convert it to an absolute
-    // wall-clock deadline to allow later checks of whether the token is still valid.
-    private static long expiryTimestamp(int expiresIn) {
-        return System.currentTimeMillis() + (expiresIn * 1000L);
-    }
-
-    // Refresh a little before the real deadline to absorb clock skew and request latency.
-    private static final long TOKEN_EXPIRY_SKEW_MS = 60_000L;
-
-    private boolean isAccessTokenExpired() {
-        SharedPreferences prefs = SecurePrefs.get(getApplicationContext(), "SpotifyPrefs");
-        long expiresAt = prefs.getLong("spotify_expires_at", 0L);
-        // No recorded expiry (e.g. token saved by an older app version) — treat as expired
-        // to force one refresh and start tracking the deadline.
-        if (expiresAt == 0L) return true;
-        return System.currentTimeMillis() >= (expiresAt - TOKEN_EXPIRY_SKEW_MS);
-    }
-
-    // Overload for backward compatibility when expires_in is not provided
-    private void saveTokens(String accessToken, String refreshToken) {
-        saveTokens(accessToken, refreshToken, 3600); // Default to 1 hour
-    }
-
-    // Getters for important objects
-    public SpotifyApi getSpotifyApi() {
-        return spotifyApi;
-    }
-
-    // Returns a fresh SpotifyApi instance with its own connection manager — use this
-    // when making concurrent API calls to avoid BasicHttpClientConnectionManager contention.
-    public SpotifyApi buildFreshSpotifyApi() {
-        if (spotifyApi == null) return null;
-        return new SpotifyApi.Builder()
-                .setClientId(CLIENT_ID)
-                .setClientSecret(CLIENT_SECRET)
-                .setRedirectUri(REDIRECT_URI)
-                .setAccessToken(spotifyApi.getAccessToken())
-                .setRefreshToken(spotifyApi.getRefreshToken())
-                .setHttpManager(new PoolingSpotifyHttpManager())
-                .build();
-    }
-
-    public SpotifyAppRemote getSpotifyAppRemote() {
-        return mSpotifyAppRemote;
-    }
-
-    public String getUserID() {
-        return userID;
     }
 
     private void showMessage(String message) {

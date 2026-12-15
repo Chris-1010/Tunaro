@@ -17,6 +17,7 @@ import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongModel;
 import com.ca.tunaro.models.SongNote;
 import com.ca.tunaro.models.SongSnippet;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.RunningJobGuard;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -103,8 +104,7 @@ public class BackupRestoreActivity extends AppCompatActivity {
     }
 
     private void startRestore() {
-        SpotifyApi spotifyApi = MainActivity.getInstance() != null
-                ? MainActivity.getInstance().getSpotifyApi() : null;
+        SpotifyApi spotifyApi = SpotifySession.get().getSpotifyApi();
         if (spotifyApi == null || spotifyApi.getAccessToken() == null) {
             statusText.setText("Spotify not connected. Return to the home screen first.");
             return;

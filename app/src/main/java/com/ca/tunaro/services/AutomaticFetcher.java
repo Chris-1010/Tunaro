@@ -6,7 +6,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.database.SqlUtils;
 import com.ca.tunaro.models.SongModel;
@@ -193,14 +192,14 @@ public class AutomaticFetcher {
 
         CompletableFuture.runAsync(() -> {
             try {
-                MainActivity mainActivity = MainActivity.getInstance();
-                if (mainActivity == null) {
+                SpotifySession session = SpotifySession.get();
+                if (!session.isActive()) {
                     showMessage("Couldn't register: not connected to Spotify yet");
-                    callback.onError("MainActivity not available");
+                    callback.onError("Spotify session not available");
                     return;
                 }
 
-                String spotifyUserId = mainActivity.getUserID();
+                String spotifyUserId = session.getUserID();
                 if (spotifyUserId == null) {
                     showMessage("Couldn't register: Spotify account not loaded yet");
                     callback.onError("Spotify user ID not available");
@@ -308,12 +307,12 @@ public class AutomaticFetcher {
     }
 
     private void importSpotifyTokensToServer(String jwtToken) throws Exception {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null) {
-            throw new Exception("MainActivity not available");
+        SpotifySession session = SpotifySession.get();
+        if (!session.isActive()) {
+            throw new Exception("Spotify session not available");
         }
 
-        SpotifyApi spotifyApi = mainActivity.getSpotifyApi();
+        SpotifyApi spotifyApi = session.getSpotifyApi();
         if (spotifyApi == null) {
             throw new Exception("Spotify API not available");
         }
@@ -321,7 +320,7 @@ public class AutomaticFetcher {
         // Get current access token (may trigger refresh if expired)
         String spotifyAccessToken;
         try {
-            spotifyAccessToken = mainActivity.getValidAccessToken().get();
+            spotifyAccessToken = session.getValidAccessToken().get();
         } catch (Exception e) {
             // Fallback to stored token
             spotifyAccessToken = spotifyApi.getAccessToken();

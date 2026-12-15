@@ -35,6 +35,7 @@ import com.ca.tunaro.activites.PlaylistView;
 import com.ca.tunaro.activites.SongView;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.ScreenTransitions;
 import com.ca.tunaro.utils.SelectedSongHolder;
@@ -203,10 +204,9 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     }
 
     protected boolean checkForRecovery() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        boolean needsRecovery = mainActivity == null ||
-                mainActivity.getSpotifyApi() == null ||
-                mainActivity.getUserID() == null;
+        // False only before sign-in or after a real process death. Android destroying a
+        // backgrounded MainActivity no longer counts: the session outlives every Activity.
+        boolean needsRecovery = !SpotifySession.get().isActive();
 
         if (needsRecovery) {
             Log.d("BaseActivity", "Recovery needed, clearing task and restarting");
@@ -583,8 +583,8 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     private void openCurrentSongView() {
         SongModel currentSong = playbackManager.getCurrentSong();
         if (currentSong == null) return;
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null) {
+        SpotifySession session = SpotifySession.get();
+        if (!session.isActive()) {
             showMessage("Couldn't open this song right now");
             return;
         }

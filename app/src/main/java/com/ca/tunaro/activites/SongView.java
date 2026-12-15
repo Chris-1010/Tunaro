@@ -28,6 +28,7 @@ import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.fragments.ManagePlaylistsSheet;
 import com.ca.tunaro.models.PlaylistModel;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.SnippetTheme;
@@ -233,8 +234,8 @@ public class SongView extends BaseActivity {
     }
 
     private void fetchAndPopulateFromApi(String spotifyUri) {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             stopHeaderShimmer();
             return;
         }
@@ -242,7 +243,7 @@ public class SongView extends BaseActivity {
         String trackId = spotifyUri.substring(spotifyUri.lastIndexOf(":") + 1);
         Log.d(TAG, "API: getTrack trackId=" + trackId + " (song not yet in DB)");
 
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getTrack(trackId).build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getTrack(trackId).build())
                 .thenAccept(track -> {
                     if (track == null) {
                         postIfAlive(this::stopHeaderShimmer);
@@ -579,7 +580,7 @@ public class SongView extends BaseActivity {
             if (playlist == null) return;
             postIfAlive(() -> {
                 SelectedPlaylistHolder.getInstance()
-                        .setSelectedPlaylist(playlist, MainActivity.getInstance());
+                        .setSelectedPlaylist(playlist);
                 startActivity(new android.content.Intent(this, PlaylistView.class));
             });
         });

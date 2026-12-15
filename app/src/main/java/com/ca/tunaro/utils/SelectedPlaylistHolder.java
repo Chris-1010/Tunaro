@@ -1,6 +1,5 @@
 package com.ca.tunaro.utils;
 
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.models.PlaylistModel;
 
 /**
@@ -19,7 +18,7 @@ public class SelectedPlaylistHolder {
         return instance;
     }
 
-    public void setSelectedPlaylist(PlaylistModel playlist, MainActivity activity) {
+    public void setSelectedPlaylist(PlaylistModel playlist) {
         this.selectedPlaylist = playlist;
     }
 
