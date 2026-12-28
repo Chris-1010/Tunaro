@@ -19,12 +19,12 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.StateMessage;
 import com.ca.tunaro.R;
 import com.ca.tunaro.utils.UiFeedback;
 import com.ca.tunaro.activites.AlbumView;
 import com.ca.tunaro.activites.ArtistView;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.adapters.Album_RecyclerViewAdapter;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.models.AlbumModel;
@@ -276,12 +276,12 @@ public class ArtistAlbumsFragment extends Fragment
     @Override
     public void onAlbumPlay(AlbumModel album) {
         if (album == null || album.getAlbumId() == null) return;
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) return;
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) return;
 
         UiFeedback.show(requireActivity(), "Playing " + album.getName());
 
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi()
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi()
                         .getAlbumsTracks(album.getAlbumId()).limit(50).build())
                 .thenAccept(paging -> {
                     List<SongModel> tracks = new ArrayList<>();

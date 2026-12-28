@@ -16,6 +16,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.PlaylistModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.PlaylistsEmptyState;
 import com.ca.tunaro.utils.StateMessage;
 import com.ca.tunaro.utils.AppExecutors;
@@ -32,7 +33,7 @@ import java.util.concurrent.CompletableFuture;
 public class PlaylistsActivity extends BaseActivity implements Playlist_RecyclerViewInterface {
     private static final String TAG = "PlaylistsActivity";
 
-    private MainActivity mainActivity;
+    private SpotifySession session;
     private DatabaseHelper dbHelper;
     private Playlist_RecyclerViewAdapter adapter;
     private RecyclerView recyclerView;
@@ -56,7 +57,7 @@ public class PlaylistsActivity extends BaseActivity implements Playlist_Recycler
 
         setContentView(R.layout.activity_playlists);
 
-        mainActivity = MainActivity.getInstance();
+        session = SpotifySession.get();
         dbHelper = DatabaseHelper.getInstance(this);
 
         // Initialize RecyclerView
@@ -73,17 +74,12 @@ public class PlaylistsActivity extends BaseActivity implements Playlist_Recycler
         archiveToggleButton.setOnClickListener(v -> toggleArchivedView());
 
         // Load playlists
-        if (mainActivity != null) {
-            loadPlaylists();
-        } else {
-            showMessage("Couldn't connect to Spotify");
-            finish();
-        }
+        loadPlaylists();
     }
 
     /** Show cached playlists immediately, then revalidate against Spotify and diff in changes. */
     private void loadPlaylists() {
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        if (session.getSpotifyApi() == null) {
             StateMessage.showError(findViewById(R.id.playlists_state),
                     R.string.playlists_error_title, R.string.connection_error_hint,
                     this::retryFirstLoad);
@@ -103,7 +99,7 @@ public class PlaylistsActivity extends BaseActivity implements Playlist_Recycler
     }
 
     private void refreshData() {
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        if (session.getSpotifyApi() == null) {
             swipeRefreshLayout.setRefreshing(false);
             return;
         }
@@ -112,7 +108,7 @@ public class PlaylistsActivity extends BaseActivity implements Playlist_Recycler
 
     private void fetchPlaylists(boolean userInitiated) {
         fetchInFlight = true;
-        PlaylistSetup.refreshPlaylists(mainActivity.getSpotifyApi(), userInitiated)
+        PlaylistSetup.refreshPlaylists(session.getSpotifyApi(), userInitiated)
                 .thenAccept(playlists -> runOnUiThread(() -> {
                     fetchInFlight = false;
                     if (isDestroyed()) return;
@@ -148,7 +144,7 @@ public class PlaylistsActivity extends BaseActivity implements Playlist_Recycler
 
     private void retryFirstLoad() {
         if (fetchInFlight) return;
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        if (session.getSpotifyApi() == null) {
             showMessage("Not connected to Spotify yet");
             return;
         }
@@ -310,10 +306,7 @@ public class PlaylistsActivity extends BaseActivity implements Playlist_Recycler
         if (clickedPlaylist.getSongCount() == 0) return;
 
         // Set the selected playlist in the singleton
-        SelectedPlaylistHolder.getInstance().setSelectedPlaylist(
-                clickedPlaylist,
-                mainActivity
-        );
+        SelectedPlaylistHolder.getInstance().setSelectedPlaylist(clickedPlaylist);
 
         // Start the PlaylistView activity
         Intent intent = new Intent(this, PlaylistView.class);

@@ -8,7 +8,7 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.ca.tunaro.activites.MainActivity;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.DeviceSelection.ActiveState;
 import com.ca.tunaro.utils.DeviceSelection.ThisPhone;
 import com.google.gson.JsonArray;
@@ -68,13 +68,13 @@ public final class DeviceChecker {
      */
     public static void check(@NonNull Context context, @NonNull Consumer<Result> onResult) {
         Context appContext = context.getApplicationContext();
-        MainActivity main = MainActivity.getInstance();
-        if (main == null || main.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             MAIN.post(() -> onResult.accept(null));
             return;
         }
         Log.d(TAG, "API: getUsersAvailableDevices");
-        main.executeWithTokenRefresh(() -> main.getSpotifyApi().getUsersAvailableDevices().build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getUsersAvailableDevices().build())
                 .thenAccept(devices -> {
                     Device[] online = devices != null ? devices : new Device[0];
                     Device active = null;
@@ -110,15 +110,15 @@ public final class DeviceChecker {
 
     private static void attemptTransfer(JsonArray deviceIds, boolean play, TransferCallback callback,
                                         int attempt) {
-        MainActivity main = MainActivity.getInstance();
-        if (main == null || main.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             MAIN.post(() -> callback.onFailed(null));
             return;
         }
         Log.d(TAG, "API: transferUsersPlayback -> " + deviceIds + " (attempt " + attempt + "/"
                 + MAX_TRANSFER_ATTEMPTS + ")");
-        main.executeWithTokenRefresh(
-                        () -> main.getSpotifyApi().transferUsersPlayback(deviceIds).play(play).build())
+        session.executeWithTokenRefresh(
+                        () -> session.getSpotifyApi().transferUsersPlayback(deviceIds).play(play).build())
                 .thenRun(() -> MAIN.post(callback::onTransferred))
                 .exceptionally(throwable -> {
                     Log.w(TAG, "Transfer attempt " + attempt + " failed: " + throwable.getMessage());

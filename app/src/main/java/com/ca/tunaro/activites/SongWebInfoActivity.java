@@ -1,6 +1,7 @@
 package com.ca.tunaro.activites;
 
 import android.annotation.SuppressLint;
+import androidx.annotation.NonNull;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.util.Log;
@@ -23,6 +24,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 
 public class SongWebInfoActivity extends BaseActivity {
+    private static final String STATE_SONG = "song";
     private static final String TAG = "SongWebInfoActivity";
 
     private WebView webView;
@@ -43,7 +45,11 @@ public class SongWebInfoActivity extends BaseActivity {
         moreDetailsUrl = getString(R.string.more_details_url);
 
         // Get the selected song
-        selectedSong = SelectedSongHolder.getInstance().getSelectedSong();
+        // Prefer the song this instance saved: when Android recreates this screen after destroying
+        // it in the background, the holder may hold another song or none.
+        SongModel savedSong = savedInstanceState != null
+                ? (SongModel) savedInstanceState.getSerializable(STATE_SONG) : null;
+        selectedSong = savedSong != null ? savedSong : SelectedSongHolder.getInstance().getSelectedSong();
 
         if (selectedSong == null) {
             showMessage("Couldn't open that song");
@@ -186,6 +192,14 @@ public class SongWebInfoActivity extends BaseActivity {
     public boolean onSupportNavigateUp() {
         finish();
         return true;
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (selectedSong != null) {
+            outState.putSerializable(STATE_SONG, selectedSong);
+        }
     }
 
     @Override

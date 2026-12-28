@@ -19,10 +19,10 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.StateMessage;
 import com.ca.tunaro.R;
 import com.ca.tunaro.activites.ArtistView;
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.activites.SongView;
 import com.ca.tunaro.adapters.QueueLineDecoration;
 import com.ca.tunaro.adapters.Song_RecyclerViewAdapter;
@@ -331,15 +331,15 @@ public class ArtistSongsFragment extends Fragment
     //#region Top tracks
 
     private void fetchTopTracks() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             showShimmer(false);
             showEmpty(true);
             return;
         }
         String id = bareId(artistId);
         Log.d(TAG, "API: getArtistsTopTracks id=" + id);
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi()
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi()
                         .getArtistsTopTracks(id, com.neovisionaries.i18n.CountryCode.GB).build())
                 .thenAccept(tracks -> {
                     List<SongModel> models = new ArrayList<>();
@@ -400,8 +400,8 @@ public class ArtistSongsFragment extends Fragment
     // Pages each album's tracks sequentially. Simplified tracks lack popularity/cover, so the
     // album's own cover and release date are stitched in.
     private void loadAlbumTracks(List<AlbumModel> albumList, int index) {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null || index >= albumList.size()) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null || index >= albumList.size()) {
             finishFullLoad();
             return;
         }
@@ -411,7 +411,7 @@ public class ArtistSongsFragment extends Fragment
             return;
         }
         Log.d(TAG, "API: getAlbumsTracks albumId=" + album.getAlbumId());
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi()
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi()
                         .getAlbumsTracks(album.getAlbumId()).limit(50).build())
                 .thenAccept(paging -> {
                     List<SongModel> models = new ArrayList<>();

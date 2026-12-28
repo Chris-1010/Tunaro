@@ -1,6 +1,7 @@
 package com.ca.tunaro.activites;
 
 import android.content.Intent;
+import androidx.annotation.NonNull;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -30,6 +31,7 @@ import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.ca.tunaro.BaseActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongRankInfo;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.models.PlaylistModel;
 import com.ca.tunaro.utils.ColorExtractor;
@@ -58,6 +60,7 @@ import java.util.concurrent.CompletionException;
 import se.michaelthelin.spotify.SpotifyApi;
 
 public class PlaylistView extends BaseActivity implements Song_RecyclerViewInterface {
+    private static final String STATE_PLAYLIST_ID = "playlist_id";
     private static final String TAG = "PlaylistView";
 
     private PlaylistModel selectedPlaylist;
@@ -104,8 +107,14 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
             return insets;
         });
 
-        // Retrieve the selected playlist
-        selectedPlaylist = SelectedPlaylistHolder.getInstance().getSelectedPlaylist();
+        // Retrieve the selected playlist. When Android recreates this screen after destroying it
+        // in the background, the holder may point at a different playlist by now: use the id
+        // this instance saved.
+        String savedPlaylistId = savedInstanceState != null
+                ? savedInstanceState.getString(STATE_PLAYLIST_ID) : null;
+        selectedPlaylist = savedPlaylistId != null
+                ? SelectedPlaylistHolder.getInstance().getRecentPlaylist(savedPlaylistId)
+                : SelectedPlaylistHolder.getInstance().getSelectedPlaylist();
 
         if (selectedPlaylist == null) {
             // Handle error - playlist not found
@@ -144,9 +153,9 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
         // Show loading state while fetching songs
         showShimmerLoading(true);
 
-        // Get SpotifyApi instance from MainActivity
-        MainActivity main = MainActivity.getInstance();
-        SpotifyApi spotifyApi = main != null ? main.getSpotifyApi() : null;
+        // Get the shared SpotifyApi instance
+        SpotifySession session = SpotifySession.get();
+        SpotifyApi spotifyApi = session.getSpotifyApi();
         if (spotifyApi == null) {
             showLoadError();
             return;
@@ -615,6 +624,11 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
         if (data.rankInfo != null) adapter.updateRankInfoMap(data.rankInfo);
         adapter.updateSortContext(sortOption);
         adapter.updateSongs(songs);
+        // A new order or filter always starts at the top. updateSongs dispatches its diff
+        // synchronously, so this lands after the new order is applied and overrides the
+        // diff's default of keeping the previously visible row anchored.
+        recyclerView.stopScroll();
+        recyclerView.scrollToPosition(0);
         queueLineDecoration.setQueueMatchesDisplay(false);
         if (isSearchResult) showNoMatches(songs.isEmpty());
     }
@@ -811,10 +825,22 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (selectedPlaylist != null) {
+            outState.putString(STATE_PLAYLIST_ID, selectedPlaylist.getId());
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
-        // Clear the selected playlist when the activity is destroyed
-        SelectedPlaylistHolder.getInstance().clearSelectedPlaylist();
+        // Clear the selection only when the user leaves. Android also destroys this screen in
+        // the background under memory pressure and recreates it on back; it needs the
+        // playlist again then.
+        if (isFinishing()) {
+            SelectedPlaylistHolder.getInstance().clearSelectedPlaylist();
+        }
     }
 
     /**
@@ -825,7 +851,6 @@ public class PlaylistView extends BaseActivity implements Song_RecyclerViewInter
         SongModel clickedSong = adapter.getSongs().get(position);
 
         // Set the selected song in the singleton
-        MainActivity mainActivity = MainActivity.getInstance();
         SelectedSongHolder.getInstance().setSelectedSong(clickedSong);
 
         // Start the SongView activity

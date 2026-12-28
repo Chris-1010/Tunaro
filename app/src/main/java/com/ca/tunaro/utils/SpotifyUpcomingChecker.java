@@ -7,7 +7,6 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.ca.tunaro.activites.MainActivity;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -18,6 +17,7 @@ import java.util.function.Consumer;
 
 import se.michaelthelin.spotify.model_objects.IPlaylistItem;
 import se.michaelthelin.spotify.model_objects.specification.Context;
+import com.ca.tunaro.services.SpotifySession;
 
 /**
  * Asks the Web API what Spotify will play before the Tunaro queue gets its turn: the
@@ -62,13 +62,13 @@ public final class SpotifyUpcomingChecker {
      * upcoming or the check could not be made.
      */
     public static void check(@NonNull Consumer<Upcoming> onResult) {
-        MainActivity main = MainActivity.getInstance();
-        if (main == null || main.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             Main.HANDLER.post(() -> onResult.accept(null));
             return;
         }
         Log.d(TAG, "API: getTheUsersQueue");
-        main.executeWithTokenRefresh(() -> main.getSpotifyApi().getTheUsersQueue().build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getTheUsersQueue().build())
                 .thenCompose(queue -> {
                     List<IPlaylistItem> items = queue != null ? queue.getQueue() : null;
                     IPlaylistItem current = queue != null ? queue.getCurrentlyPlaying() : null;
@@ -91,7 +91,7 @@ public final class SpotifyUpcomingChecker {
                     if (!capped) {
                         return CompletableFuture.completedFuture(new Upcoming(count, false, null));
                     }
-                    return fetchContextName(main)
+                    return fetchContextName(session)
                             .exceptionally(t -> {
                                 Log.w(TAG, "Context name lookup failed: " + t.getMessage());
                                 return null;
@@ -143,9 +143,9 @@ public final class SpotifyUpcomingChecker {
     }
 
     // Name of the context in the current playback, or null when there is none.
-    private static CompletableFuture<String> fetchContextName(MainActivity main) {
-        return main.executeWithTokenRefresh(
-                        () -> main.getSpotifyApi().getInformationAboutUsersCurrentPlayback().build())
+    private static CompletableFuture<String> fetchContextName(SpotifySession session) {
+        return session.executeWithTokenRefresh(
+                        () -> session.getSpotifyApi().getInformationAboutUsersCurrentPlayback().build())
                 .thenCompose(playback -> {
                     Context context = playback != null ? playback.getContext() : null;
                     String uri = context != null ? context.getUri() : null;
@@ -156,17 +156,17 @@ public final class SpotifyUpcomingChecker {
                     String id = parts[parts.length - 1];
                     switch (type) {
                         case "playlist":
-                            return main.executeWithTokenRefresh(
-                                            () -> main.getSpotifyApi().getPlaylist(id).fields("name").build())
+                            return session.executeWithTokenRefresh(
+                                            () -> session.getSpotifyApi().getPlaylist(id).fields("name").build())
                                     .thenApply(p -> p != null ? p.getName() : null);
                         case "album":
-                            return main.executeWithTokenRefresh(() -> main.getSpotifyApi().getAlbum(id).build())
+                            return session.executeWithTokenRefresh(() -> session.getSpotifyApi().getAlbum(id).build())
                                     .thenApply(a -> a != null ? a.getName() : null);
                         case "artist":
-                            return main.executeWithTokenRefresh(() -> main.getSpotifyApi().getArtist(id).build())
+                            return session.executeWithTokenRefresh(() -> session.getSpotifyApi().getArtist(id).build())
                                     .thenApply(a -> a != null ? a.getName() : null);
                         case "show":
-                            return main.executeWithTokenRefresh(() -> main.getSpotifyApi().getShow(id).build())
+                            return session.executeWithTokenRefresh(() -> session.getSpotifyApi().getShow(id).build())
                                     .thenApply(s -> s != null ? s.getName() : null);
                         default:
                             return CompletableFuture.completedFuture(null);

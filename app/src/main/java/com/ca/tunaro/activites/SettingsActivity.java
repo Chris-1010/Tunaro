@@ -22,6 +22,7 @@ import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.fragments.DeviceSelectSheet;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.services.AutomaticFetcher;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.DeviceChooser;
 import com.ca.tunaro.utils.DeviceSelection;
@@ -220,7 +221,7 @@ public class SettingsActivity extends BaseActivity implements DeviceSelectSheet.
     private void setupDeviceChooser() {
         Button chooseDeviceButton = findViewById(R.id.choose_device_button);
         chooseDeviceButton.setOnClickListener(v ->
-                DeviceChooser.showDeviceChooser(this, MainActivity.getInstance()));
+                DeviceChooser.showDeviceChooser(this, SpotifySession.get()));
     }
 
     //#endregion

@@ -1,6 +1,7 @@
 package com.ca.tunaro.activites;
 
 import android.annotation.SuppressLint;
+import androidx.annotation.NonNull;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -28,6 +29,7 @@ import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.fragments.ManagePlaylistsSheet;
 import com.ca.tunaro.models.PlaylistModel;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.AppExecutors;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.SnippetTheme;
@@ -43,6 +45,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class SongView extends BaseActivity {
+    private static final String STATE_SONG = "song";
     private static final String TAG = "SongView";
 
     private SongModel selectedSong;
@@ -92,7 +95,11 @@ public class SongView extends BaseActivity {
             return WindowInsetsCompat.CONSUMED;
         });
 
-        selectedSong = SelectedSongHolder.getInstance().getSelectedSong();
+        // Prefer the song this instance saved: when Android recreates this screen after destroying
+        // it in the background, the holder may hold another song or none.
+        SongModel savedSong = savedInstanceState != null
+                ? (SongModel) savedInstanceState.getSerializable(STATE_SONG) : null;
+        selectedSong = savedSong != null ? savedSong : SelectedSongHolder.getInstance().getSelectedSong();
         if (selectedSong == null) {
             finish();
             return;
@@ -233,8 +240,8 @@ public class SongView extends BaseActivity {
     }
 
     private void fetchAndPopulateFromApi(String spotifyUri) {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || mainActivity.getSpotifyApi() == null) {
+        SpotifySession session = SpotifySession.get();
+        if (session.getSpotifyApi() == null) {
             stopHeaderShimmer();
             return;
         }
@@ -242,7 +249,7 @@ public class SongView extends BaseActivity {
         String trackId = spotifyUri.substring(spotifyUri.lastIndexOf(":") + 1);
         Log.d(TAG, "API: getTrack trackId=" + trackId + " (song not yet in DB)");
 
-        mainActivity.executeWithTokenRefresh(() -> mainActivity.getSpotifyApi().getTrack(trackId).build())
+        session.executeWithTokenRefresh(() -> session.getSpotifyApi().getTrack(trackId).build())
                 .thenAccept(track -> {
                     if (track == null) {
                         postIfAlive(this::stopHeaderShimmer);
@@ -320,8 +327,8 @@ public class SongView extends BaseActivity {
 
         if (playlistName != null && !playlistName.isEmpty()) {
             backButtonText.setText("Back to " + playlistName);
-        } else if ("library".equals(source)) {
-            backButtonText.setText("Back to Library");
+        } else if ("search".equals(source)) {
+            backButtonText.setText("Back to Search");
         } else {
             backButtonText.setText("Back");
         }
@@ -579,7 +586,7 @@ public class SongView extends BaseActivity {
             if (playlist == null) return;
             postIfAlive(() -> {
                 SelectedPlaylistHolder.getInstance()
-                        .setSelectedPlaylist(playlist, MainActivity.getInstance());
+                        .setSelectedPlaylist(playlist);
                 startActivity(new android.content.Intent(this, PlaylistView.class));
             });
         });
@@ -856,9 +863,21 @@ public class SongView extends BaseActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (selectedSong != null) {
+            outState.putSerializable(STATE_SONG, selectedSong);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
-        SelectedSongHolder.getInstance().clearSelectedSong();
+        // Only when the user leaves: a background destroy is followed by a recreate that
+        // restores the song from saved state.
+        if (isFinishing()) {
+            SelectedSongHolder.getInstance().clearSelectedSong();
+        }
     }
 
     @Override

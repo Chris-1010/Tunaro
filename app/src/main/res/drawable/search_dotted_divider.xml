@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dotted line between the local search rows and the Spotify rows. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="line">
+    <stroke
+        android:width="2dp"
+        android:color="@color/accent_muted"
+        android:dashWidth="2dp"
+        android:dashGap="6dp" />
+</shape>

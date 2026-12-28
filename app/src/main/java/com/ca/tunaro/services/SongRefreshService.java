@@ -3,9 +3,9 @@ package com.ca.tunaro.services;
 import android.content.Context;
 import android.util.Log;
 
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.utils.PlaylistSetup;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import se.michaelthelin.spotify.SpotifyApi;
+import se.michaelthelin.spotify.model_objects.specification.ArtistSimplified;
 import se.michaelthelin.spotify.model_objects.specification.Track;
 
 public class SongRefreshService {
@@ -90,6 +91,20 @@ public class SongRefreshService {
                                 if (track == null) continue;
 
                                 String songId = batchSongIds.get(validIndices.get(j));
+                                // Rewrite the full row (album, artists) so stubs gain their
+                                // artist links. When the market relinked the track to another
+                                // URI, only the artist links are written onto the original
+                                // song: a full upsert would create a second song row.
+                                if (songId.equals(track.getUri())) {
+                                    dbHelper.upsertFullTrack(track, PlaylistSetup.createSongModelFromTrack(track));
+                                } else if (track.getArtists() != null) {
+                                    ArtistSimplified[] artists = track.getArtists();
+                                    for (int k = 0; k < artists.length; k++) {
+                                        if (artists[k].getId() == null) continue;
+                                        dbHelper.upsertArtist(artists[k].getId(), artists[k].getName());
+                                        dbHelper.upsertSongArtistLink(songId, artists[k].getId(), k);
+                                    }
+                                }
                                 Boolean isPlayable = track.getIsPlayable();
                                 dbHelper.refreshSong(songId, track.getPopularity(),
                                         isPlayable == null || isPlayable);
@@ -103,6 +118,7 @@ public class SongRefreshService {
                 }
 
                 Log.d(TAG, "Refreshed " + refreshed + " songs");
+                if (refreshed > 0) DatabaseHelper.bumpSongCatalogVersion();
             } catch (Exception e) {
                 Log.e(TAG, "Song refresh failed", e);
             }
@@ -110,12 +126,12 @@ public class SongRefreshService {
     }
 
     // Proactively refresh the access token if it's near expiry, then apply the valid token to
-    // this service's SpotifyApi instance (which may be a separate one from MainActivity's).
+    // this service's SpotifyApi instance (which may be a separate one from SpotifySession's).
     private void ensureFreshToken() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null) return;
+        SpotifySession session = SpotifySession.get();
+        if (!session.isActive()) return;
         try {
-            String token = mainActivity.getValidAccessToken().get();
+            String token = session.getValidAccessToken().get();
             if (token != null) spotifyApi.setAccessToken(token);
         } catch (Exception e) {
             Log.w(TAG, "Could not ensure fresh token before refresh, proceeding with existing", e);

@@ -5,11 +5,16 @@ import androidx.recyclerview.widget.DiffUtil;
 
 import com.ca.tunaro.models.SongModel;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
- * DiffUtil callback for song rows, keyed by Spotify URI. Content equality covers every field a row
+ * DiffUtil callback for song rows, keyed by Spotify URI and occurrence: the nth copy of a URI in
+ * the old list matches the nth copy in the new list. A playlist can hold one URI several times
+ * (added twice, or two versions relinked to the same playable track), and DiffUtil needs keys
+ * that pair rows one-to-one, or its updates stop matching the list and RecyclerView crashes. Content equality covers every field a row
  * renders from the model, so an unchanged song keeps its bound view (and its loaded cover).
  */
 public final class SongListDiff extends DiffUtil.Callback {
@@ -19,10 +24,28 @@ public final class SongListDiff extends DiffUtil.Callback {
 
     private final List<SongModel> oldList;
     private final List<SongModel> newList;
+    private final int[] oldOccurrence;
+    private final int[] newOccurrence;
 
     public SongListDiff(@NonNull List<SongModel> oldList, @NonNull List<SongModel> newList) {
         this.oldList = oldList;
         this.newList = newList;
+        this.oldOccurrence = occurrences(oldList);
+        this.newOccurrence = occurrences(newList);
+    }
+
+    /** For each row, how many earlier rows share its URI. */
+    private static int[] occurrences(List<SongModel> list) {
+        int[] result = new int[list.size()];
+        Map<String, Integer> seen = new HashMap<>();
+        for (int i = 0; i < list.size(); i++) {
+            SongModel song = list.get(i);
+            String uri = song != null ? song.getUri() : null;
+            Integer count = seen.get(uri);
+            result[i] = count != null ? count : 0;
+            seen.put(uri, result[i] + 1);
+        }
+        return result;
     }
 
     /** Whether diffing two lists of these sizes is worth it versus a full rebind. */
@@ -66,7 +89,8 @@ public final class SongListDiff extends DiffUtil.Callback {
 
     @Override
     public boolean areItemsTheSame(int oldPos, int newPos) {
-        return sameItem(oldList.get(oldPos), newList.get(newPos));
+        return oldOccurrence[oldPos] == newOccurrence[newPos]
+                && sameItem(oldList.get(oldPos), newList.get(newPos));
     }
 
     @Override

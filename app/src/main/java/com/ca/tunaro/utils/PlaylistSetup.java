@@ -5,10 +5,10 @@ import android.util.Log;
 
 import androidx.annotation.NonNull;
 
-import com.ca.tunaro.activites.MainActivity;
 import com.ca.tunaro.database.DatabaseHelper;
 import com.ca.tunaro.models.PlaylistModel;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.services.SpotifySession;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -78,11 +78,11 @@ public class PlaylistSetup {
     // token. Returns a future that completes once the token is ready; failures are swallowed so
     // the work still proceeds with the existing token.
     private static CompletableFuture<Void> ensureFreshToken(SpotifyApi spotifyApi) {
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null || spotifyApi == null) {
+        SpotifySession session = SpotifySession.get();
+        if (spotifyApi == null) {
             return CompletableFuture.completedFuture(null);
         }
-        return mainActivity.getValidAccessToken()
+        return session.getValidAccessToken()
                 .thenAccept(token -> {
                     if (token != null) spotifyApi.setAccessToken(token);
                 })
@@ -483,7 +483,7 @@ public class PlaylistSetup {
         dbHelper.upsertFullTrack(track, songModel);
     }
 
-    private static SongModel createSongModelFromTrack(Track track) {
+    public static SongModel createSongModelFromTrack(Track track) {
         AlbumSimplified trackAlbum = track.getAlbum();
         Image[] images = trackAlbum != null ? trackAlbum.getImages() : null;
         String imageUrl = images != null && images.length > 0 ? images[0].getUrl() : "";

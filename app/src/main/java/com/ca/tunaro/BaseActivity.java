@@ -35,6 +35,7 @@ import com.ca.tunaro.activites.PlaylistView;
 import com.ca.tunaro.activites.SongView;
 import com.ca.tunaro.managers.PlaybackManager;
 import com.ca.tunaro.models.SongModel;
+import com.ca.tunaro.services.SpotifySession;
 import com.ca.tunaro.utils.ColorExtractor;
 import com.ca.tunaro.utils.ScreenTransitions;
 import com.ca.tunaro.utils.SelectedSongHolder;
@@ -130,27 +131,6 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
         }
     }
 
-    /** Alpha applied to the content of entry points that are not built yet. */
-    protected static final float COMING_SOON_ALPHA = 0.45f;
-
-    /**
-     * Render an entry point that is not built yet as visibly disabled: no taps,
-     * ripple, focus or press-scale, with the given content views dimmed. A "Soon"
-     * badge, if the layout has one, is left out of {@code dimmed} so it stays legible.
-     */
-    protected static void markComingSoon(@Nullable View tile, View... dimmed) {
-        if (tile == null) return;
-        tile.setEnabled(false);
-        tile.setClickable(false);
-        tile.setLongClickable(false);
-        tile.setFocusable(false);
-        tile.setStateListAnimator(null);
-        tile.setForeground(null);
-        for (View view : dimmed) {
-            if (view != null) view.setAlpha(COMING_SOON_ALPHA);
-        }
-    }
-
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -224,10 +204,9 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     }
 
     protected boolean checkForRecovery() {
-        MainActivity mainActivity = MainActivity.getInstance();
-        boolean needsRecovery = mainActivity == null ||
-                mainActivity.getSpotifyApi() == null ||
-                mainActivity.getUserID() == null;
+        // False only before sign-in or after a real process death. Android destroying a
+        // backgrounded MainActivity no longer counts: the session outlives every Activity.
+        boolean needsRecovery = !SpotifySession.get().isActive();
 
         if (needsRecovery) {
             Log.d("BaseActivity", "Recovery needed, clearing task and restarting");
@@ -604,8 +583,8 @@ public class BaseActivity extends AppCompatActivity implements PlaybackManager.P
     private void openCurrentSongView() {
         SongModel currentSong = playbackManager.getCurrentSong();
         if (currentSong == null) return;
-        MainActivity mainActivity = MainActivity.getInstance();
-        if (mainActivity == null) {
+        SpotifySession session = SpotifySession.get();
+        if (!session.isActive()) {
             showMessage("Couldn't open this song right now");
             return;
         }

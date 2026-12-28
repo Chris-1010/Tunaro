@@ -13,7 +13,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.ca.tunaro.R;
-import com.ca.tunaro.interfaces.Library_RecyclerViewInterface;
 import com.ca.tunaro.models.RankedSong;
 
 import java.util.ArrayList;
@@ -23,8 +22,13 @@ import java.util.Map;
 import com.ca.tunaro.utils.ImageLoads;
 
 public class RankingsLeaderboardAdapter extends RecyclerView.Adapter<RankingsLeaderboardAdapter.ViewHolder> {
+    /** Tap on a leaderboard row, by adapter position. */
+    public interface OnItemClickListener {
+        void onItemClick(int position);
+    }
+
     private final Context context;
-    private final Library_RecyclerViewInterface recyclerViewInterface;
+    private final OnItemClickListener recyclerViewInterface;
     // Ratings seed at this value, so scores are shown as a signed offset from it
     // (+0 = never ranked).
     private static final int ELO_BASELINE = 1500;
@@ -32,7 +36,7 @@ public class RankingsLeaderboardAdapter extends RecyclerView.Adapter<RankingsLea
     // uri -> [oldElo, newElo], shown as "+old → +new" for the just-finished game only.
     private Map<String, int[]> eloChanges = null;
 
-    public RankingsLeaderboardAdapter(Context context, Library_RecyclerViewInterface recyclerViewInterface) {
+    public RankingsLeaderboardAdapter(Context context, OnItemClickListener recyclerViewInterface) {
         this.context = context;
         this.recyclerViewInterface = recyclerViewInterface;
     }
@@ -95,7 +99,7 @@ public class RankingsLeaderboardAdapter extends RecyclerView.Adapter<RankingsLea
         ImageView albumCoverImage;
         TextView songNameText, artistText, eloChangeText;
 
-        public ViewHolder(@NonNull View itemView, Library_RecyclerViewInterface recyclerViewInterface) {
+        public ViewHolder(@NonNull View itemView, OnItemClickListener recyclerViewInterface) {
             super(itemView);
             rankText = itemView.findViewById(R.id.rank_number);
             albumCoverImage = itemView.findViewById(R.id.album_cover);

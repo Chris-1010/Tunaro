@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dotted divider (no text) above the Spotify results. Software layer: dashed
+     shape strokes are not drawn reliably on a hardware layer. -->
+<View xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="6dp"
+    android:layout_marginStart="@dimen/space_lg"
+    android:layout_marginTop="20dp"
+    android:layout_marginEnd="@dimen/space_lg"
+    android:layout_marginBottom="@dimen/space_xs"
+    android:background="@drawable/search_dotted_divider"
+    android:importantForAccessibility="no"
+    android:layerType="software" />

@@ -1,5 +1,4 @@
 package com.ca.tunaro.utils;
-
 /**
  * Pure decision logic for whether a fresh MainActivity instance should step aside
  * so an existing task resumes in place (#120).
@@ -22,7 +21,7 @@ public final class LaunchRouting {
      * @param isLauncherIntent intent is ACTION_MAIN with CATEGORY_LAUNCHER
      * @param fromNotification intent carries {@link #EXTRA_FROM_NOTIFICATION}
      * @param forceReauth      intent explicitly asks for the consent flow
-     * @param liveSession      another MainActivity holds a restored Spotify session
+     * @param liveSession      the process already holds a Spotify session (SpotifySession)
      * @return true when the new instance should finish without running the splash
      */
     public static boolean shouldResumeInPlace(boolean isTaskRoot,

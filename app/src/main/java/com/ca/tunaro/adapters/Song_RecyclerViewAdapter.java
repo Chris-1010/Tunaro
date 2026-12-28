@@ -1,18 +1,14 @@
 package com.ca.tunaro.adapters;
 
 import android.animation.ValueAnimator;
-import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Outline;
-import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.LayoutInflater;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
@@ -163,11 +159,7 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
         bindPlaybackState(holder, model);
 
         // Reset any in-progress swipe visuals when the row is (re)bound.
-        holder.swipeConsumedClick = false;
-        holder.queueSwipeOverlay.setVisibility(View.GONE);
-        holder.queueSwipeOverlay.setClipBounds(null);
-        holder.queueSwipeOverlay.setAlpha(1f);
-        holder.queueSwipeIcon.setVisibility(View.GONE);
+        holder.swipe.clearVisuals();
 
         // Load image using Glide
         Glide.with(context)
@@ -380,8 +372,8 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
         TextView songNameView, artistView;
         TextView contextualInfoView;
         final Song_RecyclerViewAdapter adapter;
-        // Set true when a swipe gesture ends so the trailing click is ignored.
-        boolean swipeConsumedClick;
+        // Queue swipe; its click guard swallows the click that trails a swipe.
+        final QueueSwipeGesture swipe;
 
         public ViewHolder(@NonNull View itemView, Song_RecyclerViewInterface recyclerViewInterface,
                           Song_RecyclerViewAdapter adapter) {
@@ -411,11 +403,19 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
             });
             coverClip.setClipToOutline(true);
 
-            attachQueueSwipe();
+            swipe = QueueSwipeGesture.attach(itemView, imageCoverView, queueSwipeOverlay, queueSwipeIcon,
+                    new QueueSwipeGesture.Host() {
+                        @Override public SongModel songAt() { return ViewHolder.this.songAt(); }
+                        @Override public void onQueueToggled(SongModel song, boolean added) { notifyQueueChange(added); }
+                        @Override public void onSwipeSettled() {
+                            SongModel song = songAt();
+                            showQueuedEdge(song != null && PlaybackManager.getInstance().isInQueue(song));
+                        }
+                    });
 
             // Open SongView on click
             itemView.setOnClickListener(view -> {
-                if (swipeConsumedClick) { swipeConsumedClick = false; return; }
+                if (swipe.consumeClick()) return;
                 if (recyclerViewInterface != null) {
                     int position = getAdapterPosition();
 
@@ -427,7 +427,7 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
 
             // Tap on album cover — start queue from this position
             imageCoverView.setOnClickListener(view -> {
-                if (swipeConsumedClick) { swipeConsumedClick = false; return; }
+                if (swipe.consumeClick()) return;
                 if (recyclerViewInterface != null) {
                     int position = getAdapterPosition();
                     if (position != RecyclerView.NO_POSITION) {
@@ -450,134 +450,12 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
             });
         }
 
-        // Swipe anywhere on the row to the right to toggle the song in the
-        // queue. The album cover stays put; a green/red overlay wipes in from
-        // the cover's left edge, tracking the swipe distance. The action
-        // commits once the swipe passes a threshold, then the overlay eases out.
-        // Taps are never consumed here (the listener returns false), so the
-        // views' own onTouchEvent still fires performClick and TalkBack's
-        // click path is untouched. Calling performClick from the listener
-        // would double-fire the row click.
-        @SuppressLint("ClickableViewAccessibility")
-        private void attachQueueSwipe() {
-            final int touchSlop = ViewConfiguration.get(itemView.getContext()).getScaledTouchSlop();
-            final int addColor = ContextCompat.getColor(itemView.getContext(), R.color.success);
-            final int removeColor = ContextCompat.getColor(itemView.getContext(), R.color.danger);
-
-            View.OnTouchListener swipeListener = new View.OnTouchListener() {
-                float downX, downY;
-                boolean swiping;
-                int rowWidth;
-
-                @Override
-                public boolean onTouch(View v, MotionEvent e) {
-                    switch (e.getActionMasked()) {
-                        case MotionEvent.ACTION_DOWN:
-                            downX = e.getRawX();
-                            downY = e.getRawY();
-                            swiping = false;
-                            rowWidth = itemView.getWidth();
-                            // A new touch begins: clear any stale suppression flag
-                            // so it can never outlive the gesture that set it.
-                            swipeConsumedClick = false;
-                            return false; // let click/long-press detection proceed
-
-                        case MotionEvent.ACTION_MOVE: {
-                            float dx = e.getRawX() - downX;
-                            float dy = e.getRawY() - downY;
-                            if (!swiping) {
-                                if (dx > touchSlop && Math.abs(dx) > Math.abs(dy)) {
-                                    SongModel song = songAt();
-                                    // The currently-playing song can't be queued or
-                                    // removed, so ignore swipes on its row entirely.
-                                    if (song != null && isCurrentSong(song)) {
-                                        return false;
-                                    }
-                                    swiping = true;
-                                    boolean removing = song != null
-                                            && PlaybackManager.getInstance().isInQueue(song);
-                                    queueSwipeOverlay.getBackground().mutate().setTint(removing ? removeColor : addColor);
-                                    queueSwipeIcon.setImageResource(removing
-                                            ? R.drawable.ic_queue_remove : R.drawable.ic_queue_add);
-                                    queueSwipeOverlay.setAlpha(1f);
-                                    // Start fully clipped so the overlay never
-                                    // flashes across the whole cover on frame one.
-                                    queueSwipeOverlay.setClipBounds(new Rect(0, 0, 0,
-                                            queueSwipeOverlay.getHeight()));
-                                    queueSwipeOverlay.setVisibility(View.VISIBLE);
-                                    // Block the RecyclerView from stealing the gesture.
-                                    v.getParent().requestDisallowInterceptTouchEvent(true);
-                                } else {
-                                    return false;
-                                }
-                            }
-                            // Map the swipe distance across the row onto a 0..1
-                            // reveal of the (stationary) cover-sized overlay.
-                            float reveal = rowWidth > 0 ? Math.max(0f, Math.min(1f, dx / (rowWidth * 0.18f))) : 0f;
-                            applyReveal(reveal);
-                            return true;
-                        }
-
-                        case MotionEvent.ACTION_UP:
-                        case MotionEvent.ACTION_CANCEL: {
-                            if (!swiping) return false;
-                            // Only a real UP fires a trailing click to swallow;
-                            // CANCEL produces no click, so leaving the flag set
-                            // would silently eat the next genuine tap.
-                            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                                swipeConsumedClick = true;
-                            }
-                            float dx = e.getRawX() - downX;
-                            boolean committed = rowWidth > 0 && dx >= rowWidth * 0.18f
-                                    && e.getActionMasked() == MotionEvent.ACTION_UP;
-                            if (committed) {
-                                SongModel song = songAt();
-                                if (song != null) {
-                                    PlaybackManager pm = PlaybackManager.getInstance();
-                                    boolean added;
-                                    if (pm.isInQueue(song)) {
-                                        pm.removeFromQueue(song);
-                                        added = false;
-                                    } else {
-                                        added = pm.addToQueue(song);
-                                    }
-                                    notifyQueueChange(added);
-                                }
-                            }
-                            resetSwipe();
-                            swiping = false;
-                            return true;
-                        }
-                    }
-                    return false;
-                }
-            };
-            // Attach to the whole row and to the cover, so a swipe starting
-            // anywhere (cover included) is captured while taps still work.
-            itemView.setOnTouchListener(swipeListener);
-            imageCoverView.setOnTouchListener(swipeListener);
-        }
-
         private void showQueuedEdge(boolean show) {
             queuedEdge.setVisibility(show ? View.VISIBLE : View.GONE);
         }
 
         private void setQueuedEdgeColor(int color) {
             queuedEdge.setBackgroundTintList(ColorStateList.valueOf(color));
-        }
-
-        // Reveal the overlay over the cover from the left, clipped to `progress`
-        // of the cover's width. The cover itself never moves.
-        private void applyReveal(float progress) {
-            int w = queueSwipeOverlay.getWidth();
-            int h = queueSwipeOverlay.getHeight();
-            if (w == 0 || h == 0) return;
-            int revealW = (int) (w * progress);
-            queueSwipeOverlay.setClipBounds(new Rect(0, 0, revealW, h));
-            // Fade the icon in across the swipe: 0% opacity at the start, full
-            // opacity once the overlay covers half the cover.
-            queueSwipeIcon.setVisibility(View.VISIBLE);
-            queueSwipeIcon.setAlpha(Math.min(1f, progress / 0.5f));
         }
 
         private SongModel songAt() {
@@ -587,32 +465,10 @@ public class Song_RecyclerViewAdapter extends RecyclerView.Adapter<Song_Recycler
             return pos < songs.size() ? songs.get(pos) : null;
         }
 
-        private boolean isCurrentSong(SongModel song) {
-            SongModel current = PlaybackManager.getInstance().getCurrentSong();
-            return current != null && song != null
-                    && current.getUri().equals(song.getUri());
-        }
-
         private void notifyQueueChange(boolean added) {
             if (adapter != null) adapter.onQueueChanged(getAdapterPosition(), added);
         }
 
-        // Fade the overlay out and refresh the queued indicator. The cover
-        // never moved, so nothing to translate back.
-        private void resetSwipe() {
-            queueSwipeIcon.animate().alpha(0f).setDuration(150).withEndAction(() -> {
-                queueSwipeIcon.setVisibility(View.GONE);
-                queueSwipeIcon.setAlpha(1f);
-            }).start();
-            queueSwipeOverlay.animate().alpha(0f).setDuration(150).withEndAction(() -> {
-                queueSwipeOverlay.setVisibility(View.GONE);
-                queueSwipeOverlay.setAlpha(1f);
-                queueSwipeOverlay.setClipBounds(null);
-                SongModel song = songAt();
-                boolean queued = song != null && PlaybackManager.getInstance().isInQueue(song);
-                showQueuedEdge(queued);
-            }).start();
-        }
     }
 
     /**
