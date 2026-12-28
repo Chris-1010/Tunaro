@@ -32,10 +32,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
-    buildFeatures {
-        viewBinding = true
-    }
-
     packaging {
         resources.excludes.add("META-INF/DEPENDENCIES")
     }
@@ -49,8 +45,6 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
-    implementation("androidx.lifecycle:lifecycle-livedata-ktx:2.7.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.7.0")
     // Pinned explicitly: previously pulled in at this version by the unused navigation libs.
     implementation("androidx.fragment:fragment:1.6.2")
     implementation(files("./libs/spotify-app-remote-release-0.8.0.aar"))
@@ -60,7 +54,6 @@ dependencies {
     implementation("androidx.activity:activity:1.9.1") // Maven dependency
     implementation("com.google.code.gson:gson:2.10.1")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
-    implementation("androidx.work:work-runtime:2.9.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.security:security-crypto:1.0.0")
 

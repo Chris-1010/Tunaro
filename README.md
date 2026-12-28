@@ -11,10 +11,13 @@ Tunaro is a music tracking and note-taking app that integrates with Spotify. It 
 - **Song Playback**: Play songs directly within the app using Spotify's playback SDK
 - **Notes System**: Add custom notes to songs (e.g., "First Listened", "Favourite Part", "Rating")
 - **Song Snippets**: Create and save specific sections of songs with custom start/end times
-- **Library View**: Access all songs that have notes in a searchable library
-- **Persistent Storage**: Local database storage for notes, snippets, and archived playlists
-- **Search Functionality**: Search within playlists or library for specific songs
-- **Sort Options**: Sort songs by various criteria (Date Added, Title, Length, Artist)
+- **Search**: Home-screen search across playlist songs, every other known song, then Spotify's catalogue, with filters for songs that have notes or snippets
+- **Persistent Storage**: Local database for songs, playlists, notes, snippets, listen history and rankings
+- **Sort Options**: Sort songs by various criteria (Date Added, Title, Length, Artist, Rank)
+- **Rankings**: Swiss-system head-to-head tournaments feed a cross-game Elo leaderboard, with resumable games
+- **Album & Artist Pages**: Browse an album's tracks or an artist's songs and albums
+- **Playback Devices**: Choose which Spotify Connect devices the Tunaro queue follows; it goes dormant while another device plays
+- **Media Notification**: A foreground media notification and lock-screen controls that drive Tunaro's own queue
 - **Playback Controls**: Global playback bar that persists across app navigation
 - **Listening History Tracking**: Automatic recording of when songs are played with background sync from Spotify
 - **Favorite Playlists**: Mark playlists as favorites for quick access
@@ -24,13 +27,11 @@ Tunaro is a music tracking and note-taking app that integrates with Spotify. It 
 
 ### Tech Stack
 
-**Language**: Java (~7,040 lines across 35 files)
+**Language**: Java (~31,000 lines across 121 files)
 
 **Android Framework**:
 - AndroidX with Material Design Components
-- Navigation Framework
-- WorkManager for background tasks
-- ViewBinding for type-safe view references
+- A foreground `PlaybackService` (media session + notification) that keeps playback logic alive in the background
 
 **Spotify Integration**:
 - Spotify Web API (via `spotify-web-api-java` v8.4.1)
@@ -51,15 +52,16 @@ Tunaro is a music tracking and note-taking app that integrates with Spotify. It 
 
 ```
 app/src/main/java/com/ca/tunaro/
-├── activities/      # 7 main screens (Home, Playlists, Library, SongView, etc.)
+├── activites/       # 14 screens (Home + Search, Playlists, PlaylistView, SongView, Album, Artist, Rankings, Settings, etc.)
 ├── adapters/        # RecyclerView adapters for displaying lists
 ├── callbacks/       # Swipe gesture callbacks for item interactions
 ├── database/        # SQLite data access layer (DatabaseHelper)
-├── fragments/       # UI fragments for Notes and Snippets
+├── fragments/       # Song tabs, artist tabs and bottom sheets
 ├── interfaces/      # RecyclerView item click listeners
 ├── managers/        # PlaybackManager singleton for playback state
-├── models/          # Data models (Song, Playlist, Note, Snippet)
-├── workers/         # Background sync worker for listening history
+├── models/          # Data models (Song, Playlist, Note, Snippet, etc.)
+├── search/          # Home search index and ranking
+├── services/        # SpotifySession, PlaybackService, history sync, song refresh
 └── utils/           # Helper utilities
 ```
 
@@ -67,13 +69,14 @@ app/src/main/java/com/ca/tunaro/
 
 The app follows **MVC (Model-View-Controller)** architecture with several design patterns:
 
-- **Singleton Pattern**: PlaybackManager and MainActivity ensure centralized state management for playback and Spotify API access
+- **Singleton Pattern**: PlaybackManager and SpotifySession hold process-wide state for playback and Spotify API access, independent of any screen
 - **Observer Pattern**: PlaybackListener interface allows multiple components to subscribe to playback state changes
 - **Repository Pattern**: DatabaseHelper provides a centralized data access layer with CRUD operations
 - **Async Operations**: CompletableFuture pattern for non-blocking Spotify API calls and database operations
 
 **Key Components**:
 - `MainActivity.java`: Entry point with Spotify OAuth authentication
+- `SpotifySession.java`: Process-wide Spotify Web API client, signed-in user and token refresh
 - `PlaybackManager.java`: Manages playback state, listen tracking, and snippet playback
 - `DatabaseHelper.java`: Central data access for all local storage operations
 - `HomeActivity.java`: Main navigation hub
@@ -81,22 +84,23 @@ The app follows **MVC (Model-View-Controller)** architecture with several design
 
 ### Database Schema
 
-The app uses **SQLite** (TunaroDB v7) with five tables:
-
-1. **song_notes**: User annotations with UUID, song ID, note type, content, and timestamps
-2. **song_snippets**: Time-based song snippets with start/end times and ranking inclusion flags
-3. **favourite_playlists**: IDs of playlists marked as favorites
-4. **archived_playlists**: IDs of archived playlists
-5. **listen_history**: UTC timestamped listening events with duplicate prevention
+The app uses **SQLite** (TunaroDB v18) with twelve tables:
+1. **songs**, **artists**, **albums**, **song_artists**: Local copies of Spotify track, artist and album metadata
+2. **song_isrc_links**: Links between relinked Spotify tracks that share an ISRC
+3. **playlists**, **song_playlists**: Playlists (with favourite/archived flags) and their song memberships, current and past
+4. **song_notes**: User annotations with UUID, song ID, note type, content, and timestamps
+5. **song_snippets**: Time-based song snippets with start/end times and ranking inclusion flags
+6. **listen_history**: UTC timestamped listening events with duplicate prevention
+7. **song_ratings**, **ranking_games**: Elo ratings and saved ranking games
 
 Additional storage via SharedPreferences for Spotify tokens and sync cursor tracking.
 
 ### Planned/Potential Future Features
 
-- **Song Recommendations**: Option to play recommended songs after a specified song or continue with playlist
+- **Song Recommendations**: Tunaro-picked songs to play after the queue ends
 - **Play from Oldest Listened**: Option to play songs from a playlist in reverse chronological order based on when you last listened to them, letting you refresh your memory on songs you haven't heard in a while
 - **Improved Ratings System**: More comprehensive rating system for songs and snippets
-- **Rankings View**: Currently a placeholder tab that will likely show ranked songs/snippets
+- **Snippet Rankings**: A ranking mode that plays snippets only
 - **Statistics and Analysis**: Track listening habits and provide insights
 - **Social Sharing**: Share playlists, notes and snippets with friends
 - **Snippet Collections**: Group snippets across different songs into collections
